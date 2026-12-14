@@ -457,3 +457,28 @@ html, body {
     background: rgba(15, 23, 42, 0.4);
   }
 }
+
+/* ---------- 像素游戏主题 ---------- */
+body.pixel-theme #topbar {
+  background: #15151f;
+  box-shadow: 0 2px 0 #ff4d6d;
+}
+body.pixel-theme #topbar h1 {
+  font-family: "Courier New", "Microsoft YaHei", monospace;
+  letter-spacing: 0.08em;
+}
+body.pixel-theme #topbar .subtitle { color: #ff8fa3; }
+body.pixel-theme #hud-top {
+  background: #15151f;
+  border: 2px solid #ff4d6d;
+  border-radius: 0;
+  color: #fff;
+}
+body.pixel-theme #current-formula { color: #ff8fa3; }
+body.pixel-theme .chip {
+  background: #15151f;
+  color: #fff;
+  border-color: #ff4d6d;
+  border-radius: 0;
+}
+body.pixel-theme .style-chip.active { background: #15151f; color: #ff8fa3; border-color: #ff4d6d; border-radius: 0; }
