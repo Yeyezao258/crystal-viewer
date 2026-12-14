@@ -120,6 +120,9 @@ let frameMat = null;
 let bondMat = null;
 let glowTexture = null;
 let glowSprites = [];
+let sparkleGroup = null;
+let sparkleSprites = [];
+let sparkleTexture = null;
 let hoverRing = null;
 let usePixelation = false;
 let pixelRT = null, pixelScene = null, pixelCam = null;
@@ -129,12 +132,19 @@ const PIXEL_SCALE = 4;
 const STYLES = {
   classic: { name: '经典', bg: '#eef2f7', frame: 0x94a3b8, bond: 0x9aa4b2 },
   toon:    { name: '卡通', bg: '#eaf4ff', frame: 0x7c8aa0, bond: 0x8a94a6 },
-  pixel:   { name: '像素游戏', bg: '#141425', frame: 0x5b6b8c, bond: 0xb6c0d4 },
+  pixel:   { name: '像素游戏', bg: '#d9d4cb', frame: 0x3b4252, bond: 0x4b5563 },
   neon:    { name: '霓虹赛博', bg: '#08080f', frame: 0x37404f, bond: 0x22d3ee },
   crystal: { name: '水晶玻璃', bg: '#f2f7ff', frame: 0x9db2cc, bond: 0x9fb6d8 },
 };
+/* 像素风格限色宝石调色板（每类原子的主色） */
+const PIXEL_COLORS = {
+  M: '#a9b8e8', M2: '#f2b880', Na: '#a78bfa', Cl: '#4ade80', Cs: '#fbbf24',
+  Ca: '#34d399', F: '#bef264', Zn: '#94a3b8', S: '#fde047', C: '#64748b',
+  O: '#f87171', Si: '#f59e0b', Ti: '#cbd5e1',
+};
 const sphereGeo = new THREE.SphereGeometry(1, 36, 36);
 const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+const gemGeo = new THREE.IcosahedronGeometry(1, 1);
 
 /* ---------- DOM ---------- */
 const $ = id => document.getElementById(id);
@@ -176,15 +186,19 @@ function toast(msg) {
 
 function makeTextSprite(text, color) {
   const cv = document.createElement('canvas');
-  cv.width = 128; cv.height = 128;
+  const pixel = (currentStyle === 'pixel');
+  cv.width = cv.height = pixel ? 64 : 128;
   const ctx = cv.getContext('2d');
-  ctx.font = 'bold 72px "Microsoft YaHei", Arial, sans-serif';
+  ctx.imageSmoothingEnabled = false;
+  ctx.font = pixel ? 'bold 26px "Courier New", monospace' : 'bold 72px "Microsoft YaHei", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
-  ctx.fillText(text, 64, 64);
+  const c = cv.width / 2;
+  ctx.fillText(text, c, c);
   const tex = new THREE.CanvasTexture(cv);
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = pixel ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.magFilter = pixel ? THREE.NearestFilter : THREE.LinearFilter;
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false });
   const sp = new THREE.Sprite(mat);
   sp.scale.set(0.55, 0.55, 1);
@@ -226,6 +240,77 @@ function makeGlowTexture() {
   return new THREE.CanvasTexture(cv);
 }
 
+function pixelColor(el) {
+  const e = ELEMENTS[el] || ELEMENTS.M;
+  return PIXEL_COLORS[el] || e.color;
+}
+
+function pixelOutlineColor(el) {
+  return new THREE.Color(pixelColor(el)).multiplyScalar(0.28);
+}
+
+function makeSparkleTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 32;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(14, 4, 4, 24);
+  ctx.fillRect(4, 14, 24, 4);
+  ctx.fillRect(12, 12, 8, 8);
+  ctx.fillRect(9, 9, 3, 3);
+  ctx.fillRect(20, 9, 3, 3);
+  ctx.fillRect(9, 20, 3, 3);
+  ctx.fillRect(20, 20, 3, 3);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  return tex;
+}
+
+function buildSparkles(atoms) {
+  if (!sparkleGroup) return;
+  clearGroup(sparkleGroup);
+  sparkleSprites = [];
+  if (!sparkleTexture) sparkleTexture = makeSparkleTexture();
+  atoms.forEach((a, i) => {
+    if (i % 5 !== 0 && i !== atoms.length - 1) return;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: sparkleTexture, color: 0xffffff, transparent: true,
+      depthWrite: false, depthTest: false, opacity: 0.95,
+    }));
+    const r = atomRadius(a.el);
+    sp.position.set(a.pos[0] + r * 0.45, a.pos[1] + r * 0.55, a.pos[2] + r * 0.45);
+    sp.scale.setScalar(Math.max(0.35, r * 2.2));
+    sp.userData.idx = i;
+    sparkleGroup.add(sp);
+    sparkleSprites.push(sp);
+  });
+  sparkleGroup.visible = (currentStyle === 'pixel');
+}
+
+function updatePixelOutlines() {
+  atomMeshes.forEach(m => {
+    const el = m.userData.el;
+    if (currentStyle === 'pixel') {
+      let o = m.userData.outline;
+      if (!o) {
+        o = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ color: pixelOutlineColor(el), side: THREE.BackSide }));
+        o.scale.setScalar(1.06);
+        m.add(o);
+        m.userData.outline = o;
+      } else {
+        o.geometry = m.geometry;
+        o.material.color.copy(pixelOutlineColor(el));
+      }
+    } else if (m.userData.outline) {
+      m.remove(m.userData.outline);
+      m.userData.outline.material.dispose();
+      m.userData.outline = null;
+    }
+  });
+}
+
 function makeAtomMaterial(el) {
   const e = ELEMENTS[el] || ELEMENTS.M;
   const color = e.color;
@@ -233,7 +318,7 @@ function makeAtomMaterial(el) {
     case 'toon':
       return new THREE.MeshToonMaterial({ color, gradientMap: makeToonGradient() });
     case 'pixel':
-      return new THREE.MeshLambertMaterial({ color });
+      return new THREE.MeshPhongMaterial({ color: pixelColor(el), flatShading: true, shininess: 15, specular: 0x8899aa });
     case 'neon':
       return new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color).multiplyScalar(0.9), roughness: 0.35, metalness: 0.15 });
     case 'crystal':
@@ -252,7 +337,10 @@ function makeBondMaterial() {
   if (currentStyle === 'crystal') {
     return new THREE.MeshPhongMaterial({ color: cfg.bond, transparent: true, opacity: 0.7, depthWrite: false, shininess: 80 });
   }
-  if (currentStyle === 'pixel' || currentStyle === 'toon') {
+  if (currentStyle === 'pixel') {
+    return new THREE.MeshLambertMaterial({ color: cfg.bond, flatShading: true });
+  }
+  if (currentStyle === 'toon') {
     return new THREE.MeshLambertMaterial({ color: cfg.bond });
   }
   return new THREE.MeshPhongMaterial({ color: cfg.bond, shininess: 20 });
@@ -281,6 +369,8 @@ function applyEnvironment() {
   scene.background = new THREE.Color(cfg.bg);
   if (frameMat) frameMat.color.setHex(cfg.frame);
   glowGroup.visible = (currentStyle === 'neon');
+  if (sparkleGroup) sparkleGroup.visible = (currentStyle === 'pixel');
+  document.body.classList.toggle('pixel-theme', currentStyle === 'pixel');
   setPixelation(currentStyle === 'pixel');
 }
 
@@ -289,8 +379,9 @@ function applyStyle(style) {
   atomMeshes.forEach(m => {
     if (m.material) m.material.dispose();
     m.material = makeAtomMaterial(m.userData.el);
-    m.geometry = (currentStyle === 'pixel') ? cubeGeo : sphereGeo;
+    m.geometry = (currentStyle === 'pixel') ? gemGeo : sphereGeo;
   });
+  updatePixelOutlines();
   if (bondMat) bondMat.dispose();
   bondMat = makeBondMaterial();
   bondGroup.children.forEach(c => { c.material = bondMat; });
@@ -362,7 +453,8 @@ function initScene() {
   previewGroup = new THREE.Group();
   selectGroup = new THREE.Group();
   glowGroup = new THREE.Group();
-  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup);
+  sparkleGroup = new THREE.Group();
+  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup, sparkleGroup);
 
   window.addEventListener('resize', onResize);
   animate();
@@ -476,9 +568,10 @@ function loadStructure(struct) {
   clearGroup(labelGroup);
   atomMeshes = [];
 
+  const atomGeo = (currentStyle === 'pixel') ? gemGeo : sphereGeo;
   atoms.forEach((a, i) => {
     const e = ELEMENTS[a.el] || ELEMENTS.M;
-    const mesh = new THREE.Mesh(sphereGeo, makeAtomMaterial(a.el));
+    const mesh = new THREE.Mesh(atomGeo, makeAtomMaterial(a.el));
     mesh.position.set(a.pos[0], a.pos[1], a.pos[2]);
     mesh.userData = { el: a.el, idx: i, frac: a.frac };
     modelGroup.add(mesh);
@@ -489,12 +582,14 @@ function loadStructure(struct) {
     sp.userData.idx = i;
     labelGroup.add(sp);
   });
+  updatePixelOutlines();
 
   const bonds = computeBonds(atoms);
   bondMat = makeBondMaterial();
   bonds.forEach(([i, j]) => bondGroup.add(makeCylinder(atoms[i].pos, atoms[j].pos, 0.07, bondMat)));
 
   buildGlow(atoms);
+  buildSparkles(atoms);
   buildFrame(struct, atoms);
   buildLegend(atoms);
   applyEnvironment();
@@ -528,6 +623,13 @@ function applyMode() {
   glowSprites.forEach(sp => {
     const r = atomRadius(atomMeshes[sp.userData.idx].userData.el);
     sp.scale.setScalar(r * 5);
+  });
+  sparkleSprites.forEach(sp => {
+    const mesh = atomMeshes[sp.userData.idx];
+    if (!mesh) return;
+    const r = atomRadius(mesh.userData.el);
+    sp.position.set(mesh.position.x + r * 0.45, mesh.position.y + r * 0.55, mesh.position.z + r * 0.45);
+    sp.scale.setScalar(Math.max(0.35, r * 2.2));
   });
   bondGroup.visible = (currentMode === 'stick');
 }
@@ -1081,8 +1183,16 @@ function init() {
   bindPointer();
   bindUI();
 
-  loadStructure(STRUCTURES.find(s => s.id === 'nacl'));
-  highlightLibraryCard('nacl');
+  const params = new URLSearchParams(location.search);
+  const pStyle = params.get('style');
+  if (pStyle && STYLES[pStyle]) {
+    applyStyle(pStyle);
+    $('style-switcher').querySelectorAll('.style-chip').forEach(x => x.classList.toggle('active', x.dataset.style === pStyle));
+  }
+  const pStruct = params.get('struct');
+  const startStruct = (pStruct && STRUCTURES.find(s => s.id === pStruct)) || STRUCTURES.find(s => s.id === 'nacl');
+  loadStructure(startStruct);
+  highlightLibraryCard(startStruct.id);
 }
 
 init();
