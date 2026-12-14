@@ -134,7 +134,6 @@ const STYLES = {
   toon:    { name: '卡通', bg: '#eaf4ff', frame: 0x7c8aa0, bond: 0x8a94a6 },
   pixel:   { name: '像素游戏', bg: '#d9d4cb', frame: 0x3b4252, bond: 0x4b5563 },
   neon:    { name: '霓虹赛博', bg: '#08080f', frame: 0x37404f, bond: 0x22d3ee },
-  crystal: { name: '水晶玻璃', bg: '#f2f7ff', frame: 0x9db2cc, bond: 0x9fb6d8 },
 };
 /* 像素风格限色宝石调色板（每类原子的主色） */
 const PIXEL_COLORS = {
@@ -321,8 +320,6 @@ function makeAtomMaterial(el) {
       return new THREE.MeshPhongMaterial({ color: pixelColor(el), flatShading: true, shininess: 15, specular: 0x8899aa });
     case 'neon':
       return new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color).multiplyScalar(0.9), roughness: 0.35, metalness: 0.15 });
-    case 'crystal':
-      return new THREE.MeshPhongMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, shininess: 140, specular: 0xffffff });
     case 'classic':
     default:
       return new THREE.MeshPhongMaterial({ color, shininess: e.metal ? 90 : 30, specular: e.metal ? 0x555555 : 0x111111 });
@@ -333,9 +330,6 @@ function makeBondMaterial() {
   const cfg = STYLES[currentStyle];
   if (currentStyle === 'neon') {
     return new THREE.MeshStandardMaterial({ color: cfg.bond, emissive: new THREE.Color(cfg.bond).multiplyScalar(0.8), roughness: 0.4 });
-  }
-  if (currentStyle === 'crystal') {
-    return new THREE.MeshPhongMaterial({ color: cfg.bond, transparent: true, opacity: 0.7, depthWrite: false, shininess: 80 });
   }
   if (currentStyle === 'pixel') {
     return new THREE.MeshLambertMaterial({ color: cfg.bond, flatShading: true });
