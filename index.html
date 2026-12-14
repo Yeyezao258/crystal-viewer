@@ -33,6 +33,18 @@
         </div>
 
         <div id="tooltip" class="hidden"></div>
+
+        <div id="atom-info" class="hidden">
+          <div class="atom-info-head">
+            <span class="atom-info-title">原子坐标</span>
+            <button id="atom-info-close" class="atom-info-close">✕</button>
+          </div>
+          <div class="atom-info-body">
+            <div class="atom-info-name"><i id="atom-info-swatch"></i><b id="atom-info-el"></b></div>
+            <div class="atom-info-row"><span>分数坐标</span><b id="atom-info-frac"></b></div>
+            <div class="atom-info-row hidden" id="atom-info-sysrow"><span>坐标系坐标</span><b id="atom-info-sys"></b></div>
+          </div>
+        </div>
       </div>
 
       <div id="backdrop"></div>
@@ -87,6 +99,14 @@
             <button data-mode="spacefill">空间填充</button>
           </div>
           <p class="hint">空间填充按真实离子/原子半径比例显示。</p>
+          <p class="hint">视觉风格：</p>
+          <div class="style-grid" id="style-switcher">
+            <button data-style="classic" class="style-chip active">🎨 经典</button>
+            <button data-style="toon" class="style-chip">✏️ 卡通</button>
+            <button data-style="pixel" class="style-chip">🕹️ 像素游戏</button>
+            <button data-style="neon" class="style-chip">🌆 霓虹赛博</button>
+            <button data-style="crystal" class="style-chip">💎 水晶玻璃</button>
+          </div>
           <label class="slider-row">原子大小
             <input type="range" id="atom-size" min="0.4" max="1.8" step="0.05" value="1">
             <span id="atom-size-val">1.00</span>
@@ -107,10 +127,10 @@
             <button id="btn-del-coord" class="btn danger" disabled>－ 删除坐标系</button>
           </div>
           <label class="slider-row">坐标轴长度
-            <input type="range" id="axis-len" min="1" max="8" step="0.5" value="3">
-            <span id="axis-len-val">3.0</span>
+            <input type="range" id="axis-len" min="2" max="20" step="0.5" value="8">
+            <span id="axis-len-val">8.0</span>
           </label>
-          <p class="hint">坐标轴颜色：x 红 · y 绿 · z 蓝。按 Esc 可取消建系。</p>
+          <p class="hint">坐标轴颜色：x 红 · y 绿 · z 蓝。轴线会超出晶胞；建系后点击任意原子可查看其在坐标系中的坐标。按 Esc 可取消建系。</p>
         </section>
 
         <section class="panel-section" id="sec-help">
@@ -120,6 +140,7 @@
             <li>双指缩放 / 滚轮：<b>缩放</b></li>
             <li>双指平移 / 右键拖动：<b>平移</b></li>
             <li>悬停原子：<b>显示元素名称</b></li>
+            <li>点击原子：<b>查看分数坐标</b>（建系后显示坐标系坐标）</li>
           </ul>
         </section>
       </aside>
