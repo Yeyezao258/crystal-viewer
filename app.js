@@ -123,6 +123,10 @@ let glowSprites = [];
 let sparkleGroup = null;
 let sparkleSprites = [];
 let sparkleTexture = null;
+let spatialGroup = null;
+let coordLabelGroup = null;
+let coordPointGroup = null;
+let showSpatial = true;
 let hoverRing = null;
 let usePixelation = false;
 let pixelRT = null, pixelScene = null, pixelCam = null;
@@ -161,6 +165,7 @@ const atomSizeVal = $('atom-size-val');
 const showFrameEl = $('show-frame');
 const showLabelsEl = $('show-labels');
 const showLegendEl = $('show-legend');
+const showSpatialEl = $('show-spatial');
 const axisLenEl = $('axis-len');
 const axisLenVal = $('axis-len-val');
 const fileInput = $('file-input');
@@ -381,6 +386,8 @@ function applyStyle(style) {
   bondGroup.children.forEach(c => { c.material = bondMat; });
   applyEnvironment();
   applyMode();
+  buildSpatialGuides();
+  buildCoordLabels();
 }
 
 function setupPixelRT() {
@@ -448,7 +455,10 @@ function initScene() {
   selectGroup = new THREE.Group();
   glowGroup = new THREE.Group();
   sparkleGroup = new THREE.Group();
-  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup, sparkleGroup);
+  spatialGroup = new THREE.Group();
+  coordLabelGroup = new THREE.Group();
+  coordPointGroup = new THREE.Group();
+  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup, sparkleGroup, spatialGroup, coordLabelGroup, coordPointGroup);
 
   window.addEventListener('resize', onResize);
   animate();
@@ -585,6 +595,7 @@ function loadStructure(struct) {
   buildGlow(atoms);
   buildSparkles(atoms);
   buildFrame(struct, atoms);
+  buildSpatialGuides();
   buildLegend(atoms);
   applyEnvironment();
   applyMode();
@@ -625,6 +636,14 @@ function applyMode() {
     sp.position.set(mesh.position.x + r * 0.45, mesh.position.y + r * 0.55, mesh.position.z + r * 0.45);
     sp.scale.setScalar(Math.max(0.35, r * 2.2));
   });
+  if (coordLabelGroup) {
+    coordLabelGroup.children.forEach(sp => {
+      const m = atomMeshes[sp.userData.idx];
+      if (!m) return;
+      const r = atomRadius(m.userData.el);
+      sp.position.set(m.position.x, m.position.y - r - 0.32, m.position.z);
+    });
+  }
   bondGroup.visible = (currentMode === 'stick');
 }
 
@@ -738,13 +757,189 @@ function finishCoordinateSystem(origin, xAxis, yAxis) {
   om.position.copy(origin);
   coordGroup.add(om);
   $('btn-del-coord').disabled = false;
+  buildSpatialGuides();
+  buildCoordLabels();
+  if (selectedAtom) showAtomInfo(selectedAtom);
   toast('已建立坐标系（x 红 · y 绿 · z 蓝），点击任意原子查看坐标');
 }
 
 function clearCoordSystem() {
   clearGroup(coordGroup);
   coordSystem = null;
+  if (coordLabelGroup) clearSpatialGroup(coordLabelGroup);
+  if (coordPointGroup) clearSpatialGroup(coordPointGroup);
   $('btn-del-coord').disabled = true;
+  buildSpatialGuides();
+  if (selectedAtom) showAtomInfo(selectedAtom);
+}
+
+/* ---------- 空间虚线参考框与坐标 ---------- */
+function spatialGuideColor() {
+  if (currentStyle === 'neon') return 0x7dd3fc;
+  if (currentStyle === 'pixel') return 0x3b4252;
+  return 0x64748b;
+}
+
+function clearSpatialGroup(g) {
+  if (!g) return;
+  while (g.children.length) {
+    const c = g.children[0];
+    g.remove(c);
+    c.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (o.material.map) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+  }
+}
+
+function addDashedBoxEdges(group, corners, colors) {
+  const axes = [
+    { pairs: [[0, 1], [2, 3], [4, 5], [6, 7]], color: colors[0] },
+    { pairs: [[0, 2], [1, 3], [4, 6], [5, 7]], color: colors[1] },
+    { pairs: [[0, 4], [1, 5], [2, 6], [3, 7]], color: colors[2] },
+  ];
+  axes.forEach(({ pairs, color }) => {
+    const pos = [];
+    pairs.forEach(([i, j]) => {
+      pos.push(corners[i].x, corners[i].y, corners[i].z, corners[j].x, corners[j].y, corners[j].z);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const mat = new THREE.LineDashedMaterial({ color, dashSize: 0.16, gapSize: 0.12, transparent: true, opacity: 0.85 });
+    const line = new THREE.LineSegments(geo, mat);
+    line.computeLineDistances();
+    group.add(line);
+  });
+}
+
+function buildSpatialGuides() {
+  if (!spatialGroup) return;
+  clearSpatialGroup(spatialGroup);
+  if (!currentAtoms || !currentAtoms.length) { updateSpatialVisibility(); return; }
+  const pad = 0.7;
+  let corners;
+  if (coordSystem) {
+    const cs = coordSystem;
+    const xs = [0], ys = [0], zs = [0];
+    currentAtoms.forEach(a => {
+      const p = new THREE.Vector3(a.pos[0], a.pos[1], a.pos[2]).sub(cs.origin);
+      xs.push(p.dot(cs.xAxis)); ys.push(p.dot(cs.yAxis)); zs.push(p.dot(cs.zAxis));
+    });
+    const xMin = Math.min(...xs) - pad, xMax = Math.max(...xs) + pad;
+    const yMin = Math.min(...ys) - pad, yMax = Math.max(...ys) + pad;
+    const zMin = Math.min(...zs) - pad, zMax = Math.max(...zs) + pad;
+    corners = [];
+    for (let i = 0; i < 8; i++) {
+      const cx = (i & 1) ? xMax : xMin;
+      const cy = (i & 2) ? yMax : yMin;
+      const cz = (i & 4) ? zMax : zMin;
+      corners.push(cs.origin.clone()
+        .add(cs.xAxis.clone().multiplyScalar(cx))
+        .add(cs.yAxis.clone().multiplyScalar(cy))
+        .add(cs.zAxis.clone().multiplyScalar(cz)));
+    }
+  } else {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    currentAtoms.forEach(a => {
+      minX = Math.min(minX, a.pos[0]); maxX = Math.max(maxX, a.pos[0]);
+      minY = Math.min(minY, a.pos[1]); maxY = Math.max(maxY, a.pos[1]);
+      minZ = Math.min(minZ, a.pos[2]); maxZ = Math.max(maxZ, a.pos[2]);
+    });
+    minX -= pad; maxX += pad; minY -= pad; maxY += pad; minZ -= pad; maxZ += pad;
+    corners = [];
+    for (let i = 0; i < 8; i++) {
+      corners.push(new THREE.Vector3(
+        (i & 1) ? maxX : minX,
+        (i & 2) ? maxY : minY,
+        (i & 4) ? maxZ : minZ
+      ));
+    }
+  }
+  const c = spatialGuideColor();
+  const guideColors = coordSystem ? [0xef4444, 0x22c55e, 0x3b82f6] : [c, c, c];
+  addDashedBoxEdges(spatialGroup, corners, guideColors);
+  updateSpatialVisibility();
+}
+
+function fmtCoordValue(v) {
+  if (Math.abs(v) < 1e-9) return '0';
+  const r = Math.round(v * 100) / 100;
+  if (Math.abs(r - Math.round(r)) < 1e-9) return String(Math.round(r));
+  return r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function makeCoordLabelSprite(text) {
+  const pixel = (currentStyle === 'pixel');
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext('2d');
+  const font = pixel ? 'bold 26px "Courier New", monospace' : 'bold 26px "Courier New", "Microsoft YaHei", monospace';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 16;
+  const h = 40;
+  cv.width = w; cv.height = h;
+  const c2 = cv.getContext('2d');
+  c2.font = font;
+  c2.textAlign = 'center';
+  c2.textBaseline = 'middle';
+  c2.fillStyle = 'rgba(15,23,42,0.72)';
+  c2.fillRect(0, 0, w, h);
+  c2.fillStyle = '#f8fafc';
+  c2.fillText(text, w / 2, h / 2 + 1);
+  const tex = new THREE.CanvasTexture(cv);
+  if (pixel) { tex.minFilter = THREE.NearestFilter; tex.magFilter = THREE.NearestFilter; }
+  else { tex.minFilter = THREE.LinearFilter; }
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  const sh = 0.30;
+  sp.scale.set(sh * w / h, sh, 1);
+  return sp;
+}
+
+function atomCoordInSystem(pos) {
+  const p = pos.clone().sub(coordSystem.origin);
+  return [p.dot(coordSystem.xAxis), p.dot(coordSystem.yAxis), p.dot(coordSystem.zAxis)];
+}
+
+function buildCoordLabels() {
+  if (!coordLabelGroup) return;
+  clearSpatialGroup(coordLabelGroup);
+  if (!coordSystem || !currentAtoms || !currentAtoms.length) { updateSpatialVisibility(); return; }
+  currentAtoms.forEach((a, i) => {
+    const [x, y, z] = atomCoordInSystem(new THREE.Vector3(a.pos[0], a.pos[1], a.pos[2]));
+    const text = '(' + fmtCoordValue(x) + ', ' + fmtCoordValue(y) + ', ' + fmtCoordValue(z) + ')';
+    const sp = makeCoordLabelSprite(text);
+    const r = atomRadius(a.el);
+    sp.position.set(a.pos[0], a.pos[1] - r - 0.32, a.pos[2]);
+    sp.userData.idx = i;
+    coordLabelGroup.add(sp);
+  });
+  updateSpatialVisibility();
+}
+
+function buildPointProjection(mesh) {
+  if (!coordPointGroup) return;
+  clearSpatialGroup(coordPointGroup);
+  if (!coordSystem || !mesh) { updateSpatialVisibility(); return; }
+  const cs = coordSystem;
+  const [x, y, z] = atomCoordInSystem(mesh.position);
+  const corners = [];
+  for (let i = 0; i < 8; i++) {
+    corners.push(cs.origin.clone()
+      .add(cs.xAxis.clone().multiplyScalar((i & 1) ? x : 0))
+      .add(cs.yAxis.clone().multiplyScalar((i & 2) ? y : 0))
+      .add(cs.zAxis.clone().multiplyScalar((i & 4) ? z : 0)));
+  }
+  addDashedBoxEdges(coordPointGroup, corners, [0xef4444, 0x22c55e, 0x3b82f6]);
+  updateSpatialVisibility();
+}
+
+function updateSpatialVisibility() {
+  if (spatialGroup) spatialGroup.visible = showSpatial;
+  if (coordLabelGroup) coordLabelGroup.visible = showSpatial && !!coordSystem && coordLabelGroup.children.length > 0;
+  if (coordPointGroup) coordPointGroup.visible = showSpatial && !!coordSystem && coordPointGroup.children.length > 0;
 }
 
 /* ---------- 拾取 / 悬浮 ---------- */
@@ -810,6 +1005,8 @@ function clearAtomInfo() {
   selectedAtom = null;
   $('atom-info').classList.add('hidden');
   clearGroup(selectGroup);
+  if (coordPointGroup) clearSpatialGroup(coordPointGroup);
+  updateSpatialVisibility();
 }
 
 function showAtomInfo(mesh) {
@@ -831,6 +1028,7 @@ function showAtomInfo(mesh) {
   }
   $('atom-info').classList.remove('hidden');
   markSelected(mesh);
+  buildPointProjection(mesh);
 }
 
 function bindPointer() {
@@ -1139,6 +1337,7 @@ function bindUI() {
   showFrameEl.addEventListener('change', () => { showFrame = showFrameEl.checked; frameGroup.visible = showFrame; });
   showLabelsEl.addEventListener('change', () => { showLabels = showLabelsEl.checked; labelGroup.visible = showLabels; });
   showLegendEl.addEventListener('change', () => { showLegend = showLegendEl.checked; legendEl.classList.toggle('hidden', !showLegend); });
+  showSpatialEl.addEventListener('change', () => { showSpatial = showSpatialEl.checked; updateSpatialVisibility(); });
 
   $('style-switcher').addEventListener('click', e => {
     const b = e.target.closest('.style-chip');
@@ -1168,6 +1367,7 @@ function init() {
   showFrame = showFrameEl.checked;
   showLabels = showLabelsEl.checked;
   showLegend = showLegendEl.checked;
+  showSpatial = showSpatialEl.checked;
   atomSize = parseFloat(atomSizeEl.value);
   axisLength = parseFloat(axisLenEl.value);
 
