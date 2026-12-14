@@ -35,7 +35,7 @@ const TETRA_ALL  = [[0.25,0.25,0.25],[0.25,0.25,0.75],[0.25,0.75,0.25],[0.25,0.7
 const TETRA_HALF = [[0.25,0.25,0.25],[0.25,0.75,0.75],[0.75,0.25,0.75],[0.75,0.75,0.25]];
 
 function atomsFrom(el, fracList) {
-  return fracList.map(f => ({ el, pos: cubic(f) }));
+  return fracList.map(f => ({ el, pos: cubic(f), frac: f.slice() }));
 }
 
 /* ---------- 六方晶格坐标（a1=(a,0,0), a2=(-a/2, a√3/2, 0), a3=(0,0,c)） ---------- */
@@ -48,7 +48,7 @@ function buildGraphite() {
   const basis = [[0,0,0],[1/3,2/3,0],[0,0,0.5],[2/3,1/3,0.5]];
   const atoms = [];
   for (let u = 0; u < 2; u++) for (let v = 0; v < 2; v++) {
-    basis.forEach(b => atoms.push({ el: 'C', pos: hexCart(a, c, u + b[0], v + b[1], b[2]) }));
+    basis.forEach(b => atoms.push({ el: 'C', frac: [u + b[0], v + b[1], b[2]], pos: hexCart(a, c, u + b[0], v + b[1], b[2]) }));
   }
   return atoms;
 }
@@ -60,7 +60,7 @@ function buildHCP() {
   for (let u = 0; u < 2; u++) for (let v = 0; v < 2; v++) for (let w = 0; w < 2; w++) {
     basis.forEach(b => {
       const el = (b[2] === 0) ? 'M' : 'M2';
-      atoms.push({ el, pos: hexCart(a, c, u + b[0], v + b[1], w + b[2]) });
+      atoms.push({ el, frac: [u + b[0], v + b[1], w + b[2]], pos: hexCart(a, c, u + b[0], v + b[1], w + b[2]) });
     });
   }
   return atoms;
@@ -75,9 +75,9 @@ function buildCO2() {
   const atoms = [];
   sites.forEach((s, i) => {
     const d = dirs[i];
-    atoms.push({ el: 'C', pos: cubic(s) });
-    atoms.push({ el: 'O', pos: cubic([s[0]+d[0]*off, s[1]+d[1]*off, s[2]+d[2]*off]) });
-    atoms.push({ el: 'O', pos: cubic([s[0]-d[0]*off, s[1]-d[1]*off, s[2]-d[2]*off]) });
+    atoms.push({ el: 'C', frac: s.slice(), pos: cubic(s) });
+    atoms.push({ el: 'O', frac: [s[0]+d[0]*off, s[1]+d[1]*off, s[2]+d[2]*off], pos: cubic([s[0]+d[0]*off, s[1]+d[1]*off, s[2]+d[2]*off]) });
+    atoms.push({ el: 'O', frac: [s[0]-d[0]*off, s[1]-d[1]*off, s[2]-d[2]*off], pos: cubic([s[0]-d[0]*off, s[1]-d[1]*off, s[2]-d[2]*off]) });
   });
   return atoms;
 }
@@ -100,19 +100,41 @@ const STRUCTURES = [
 
 /* ---------- 状态 ---------- */
 let scene, camera, renderer, controls;
-let modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup;
+let modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup;
 let atomMeshes = [];
 let currentAtoms = [];
 let currentStruct = null;
 let currentMode = 'stick';
+let currentStyle = 'classic';
 let atomSize = 1.0;
-let axisLength = 3.0;
+let axisLength = 8.0;
 let showLabels = false;
 let showFrame = true;
 let showLegend = true;
 let coordState = null;   // { step, origin, xAxis }
+let coordSystem = null;  // { origin, xAxis, yAxis, zAxis } 建系后用于读取坐标
+let selectedAtom = null;
 let cameraStream = null;
 let facingMode = 'environment';
+let frameMat = null;
+let bondMat = null;
+let glowTexture = null;
+let glowSprites = [];
+let hoverRing = null;
+let usePixelation = false;
+let pixelRT = null, pixelScene = null, pixelCam = null;
+
+/* ---------- 视觉风格 ---------- */
+const PIXEL_SCALE = 4;
+const STYLES = {
+  classic: { name: '经典', bg: '#eef2f7', frame: 0x94a3b8, bond: 0x9aa4b2 },
+  toon:    { name: '卡通', bg: '#eaf4ff', frame: 0x7c8aa0, bond: 0x8a94a6 },
+  pixel:   { name: '像素游戏', bg: '#141425', frame: 0x5b6b8c, bond: 0xb6c0d4 },
+  neon:    { name: '霓虹赛博', bg: '#08080f', frame: 0x37404f, bond: 0x22d3ee },
+  crystal: { name: '水晶玻璃', bg: '#f2f7ff', frame: 0x9db2cc, bond: 0x9fb6d8 },
+};
+const sphereGeo = new THREE.SphereGeometry(1, 36, 36);
+const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
 
 /* ---------- DOM ---------- */
 const $ = id => document.getElementById(id);
@@ -175,6 +197,137 @@ function atomRadius(el) {
   return base * atomSize;
 }
 
+/* ---------- 材质 / 风格 ---------- */
+function makeToonGradient() {
+  if (makeToonGradient._t) return makeToonGradient._t;
+  const cv = document.createElement('canvas');
+  cv.width = 5; cv.height = 1;
+  const ctx = cv.getContext('2d');
+  ['#3b4252', '#6b7280', '#9aa3b2', '#cbd5e1', '#ffffff'].forEach((c, i) => {
+    ctx.fillStyle = c; ctx.fillRect(i, 0, 1, 1);
+  });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  makeToonGradient._t = tex;
+  return tex;
+}
+
+function makeGlowTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+}
+
+function makeAtomMaterial(el) {
+  const e = ELEMENTS[el] || ELEMENTS.M;
+  const color = e.color;
+  switch (currentStyle) {
+    case 'toon':
+      return new THREE.MeshToonMaterial({ color, gradientMap: makeToonGradient() });
+    case 'pixel':
+      return new THREE.MeshLambertMaterial({ color });
+    case 'neon':
+      return new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color).multiplyScalar(0.9), roughness: 0.35, metalness: 0.15 });
+    case 'crystal':
+      return new THREE.MeshPhongMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, shininess: 140, specular: 0xffffff });
+    case 'classic':
+    default:
+      return new THREE.MeshPhongMaterial({ color, shininess: e.metal ? 90 : 30, specular: e.metal ? 0x555555 : 0x111111 });
+  }
+}
+
+function makeBondMaterial() {
+  const cfg = STYLES[currentStyle];
+  if (currentStyle === 'neon') {
+    return new THREE.MeshStandardMaterial({ color: cfg.bond, emissive: new THREE.Color(cfg.bond).multiplyScalar(0.8), roughness: 0.4 });
+  }
+  if (currentStyle === 'crystal') {
+    return new THREE.MeshPhongMaterial({ color: cfg.bond, transparent: true, opacity: 0.7, depthWrite: false, shininess: 80 });
+  }
+  if (currentStyle === 'pixel' || currentStyle === 'toon') {
+    return new THREE.MeshLambertMaterial({ color: cfg.bond });
+  }
+  return new THREE.MeshPhongMaterial({ color: cfg.bond, shininess: 20 });
+}
+
+function buildGlow(atoms) {
+  clearGroup(glowGroup);
+  glowSprites = [];
+  if (!glowTexture) glowTexture = makeGlowTexture();
+  atoms.forEach((a, i) => {
+    const e = ELEMENTS[a.el] || ELEMENTS.M;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture, color: e.color, blending: THREE.AdditiveBlending,
+      depthWrite: false, transparent: true, opacity: 0.7,
+    }));
+    sp.position.set(a.pos[0], a.pos[1], a.pos[2]);
+    sp.userData.idx = i;
+    glowGroup.add(sp);
+    glowSprites.push(sp);
+  });
+  glowGroup.visible = (currentStyle === 'neon');
+}
+
+function applyEnvironment() {
+  const cfg = STYLES[currentStyle];
+  scene.background = new THREE.Color(cfg.bg);
+  if (frameMat) frameMat.color.setHex(cfg.frame);
+  glowGroup.visible = (currentStyle === 'neon');
+  setPixelation(currentStyle === 'pixel');
+}
+
+function applyStyle(style) {
+  currentStyle = style;
+  atomMeshes.forEach(m => {
+    if (m.material) m.material.dispose();
+    m.material = makeAtomMaterial(m.userData.el);
+    m.geometry = (currentStyle === 'pixel') ? cubeGeo : sphereGeo;
+  });
+  if (bondMat) bondMat.dispose();
+  bondMat = makeBondMaterial();
+  bondGroup.children.forEach(c => { c.material = bondMat; });
+  applyEnvironment();
+  applyMode();
+}
+
+function setupPixelRT() {
+  if (pixelRT) pixelRT.dispose();
+  if (pixelScene) {
+    pixelScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  }
+  const stage = $('stage');
+  const w = Math.max(8, Math.floor(stage.clientWidth / PIXEL_SCALE));
+  const h = Math.max(8, Math.floor(stage.clientHeight / PIXEL_SCALE));
+  pixelRT = new THREE.WebGLRenderTarget(w, h);
+  pixelRT.texture.minFilter = THREE.NearestFilter;
+  pixelRT.texture.magFilter = THREE.NearestFilter;
+  pixelScene = new THREE.Scene();
+  pixelCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: pixelRT.texture }));
+  pixelScene.add(quad);
+}
+
+function setPixelation(on) {
+  usePixelation = on;
+  if (on && !pixelRT) setupPixelRT();
+}
+
+/* ---------- 坐标格式化 ---------- */
+function formatFrac(v) {
+  const eps = 0.015;
+  const nice = [[0, '0'], [1, '1'], [1/2, '½'], [1/3, '⅓'], [2/3, '⅔'], [1/4, '¼'], [3/4, '¾'], [1/6, '⅙'], [5/6, '⅚']];
+  for (const [num, sym] of nice) if (Math.abs(v - num) < eps) return sym;
+  return (Math.round(v * 100) / 100).toFixed(2);
+}
+
 /* ---------- 场景 ---------- */
 function initScene() {
   const stage = $('stage');
@@ -207,7 +360,9 @@ function initScene() {
   labelGroup = new THREE.Group();
   coordGroup = new THREE.Group();
   previewGroup = new THREE.Group();
-  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup);
+  selectGroup = new THREE.Group();
+  glowGroup = new THREE.Group();
+  scene.add(modelGroup, bondGroup, frameGroup, labelGroup, coordGroup, previewGroup, selectGroup, glowGroup);
 
   window.addEventListener('resize', onResize);
   animate();
@@ -219,12 +374,20 @@ function onResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+  if (pixelRT) setupPixelRT();
 }
 
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
-  renderer.render(scene, camera);
+  if (usePixelation && pixelRT) {
+    renderer.setRenderTarget(pixelRT);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    renderer.render(pixelScene, pixelCam);
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 /* ---------- 结构建模 ---------- */
@@ -293,8 +456,8 @@ function buildFrame(struct, atoms) {
   edges.forEach((e, i) => positions.set(e, i * 6));
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0x94a3b8 });
-  frameGroup.add(new THREE.LineSegments(geo, mat));
+  frameMat = new THREE.LineBasicMaterial({ color: STYLES[currentStyle].frame });
+  frameGroup.add(new THREE.LineSegments(geo, frameMat));
   frameGroup.visible = showFrame;
 }
 
@@ -302,6 +465,7 @@ function loadStructure(struct) {
   currentStruct = struct;
   cancelCoordEditing();
   clearCoordSystem();
+  clearAtomInfo();
 
   const atoms = struct.build();
   centerAtoms(atoms);
@@ -314,15 +478,9 @@ function loadStructure(struct) {
 
   atoms.forEach((a, i) => {
     const e = ELEMENTS[a.el] || ELEMENTS.M;
-    const mat = new THREE.MeshPhongMaterial({
-      color: e.color,
-      shininess: e.metal ? 90 : 30,
-      specular: e.metal ? 0x555555 : 0x111111,
-      emissive: 0x000000,
-    });
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 36), mat);
+    const mesh = new THREE.Mesh(sphereGeo, makeAtomMaterial(a.el));
     mesh.position.set(a.pos[0], a.pos[1], a.pos[2]);
-    mesh.userData = { el: a.el, idx: i };
+    mesh.userData = { el: a.el, idx: i, frac: a.frac };
     modelGroup.add(mesh);
     atomMeshes.push(mesh);
 
@@ -333,11 +491,13 @@ function loadStructure(struct) {
   });
 
   const bonds = computeBonds(atoms);
-  const bondMat = new THREE.MeshPhongMaterial({ color: 0x9aa4b2, shininess: 20 });
+  bondMat = makeBondMaterial();
   bonds.forEach(([i, j]) => bondGroup.add(makeCylinder(atoms[i].pos, atoms[j].pos, 0.07, bondMat)));
 
+  buildGlow(atoms);
   buildFrame(struct, atoms);
   buildLegend(atoms);
+  applyEnvironment();
   applyMode();
   labelGroup.visible = showLabels;
 
@@ -360,9 +520,14 @@ function fitCamera(atoms) {
 function applyMode() {
   atomMeshes.forEach(m => {
     const r = atomRadius(m.userData.el);
-    m.scale.setScalar(r);
+    const isCube = (m.geometry === cubeGeo);
+    m.scale.setScalar(isCube ? r * 2 : r);
     const lbl = labelGroup.children.find(c => c.userData && c.userData.idx === m.userData.idx);
     if (lbl) lbl.position.set(m.position.x, m.position.y + r + 0.35, m.position.z);
+  });
+  glowSprites.forEach(sp => {
+    const r = atomRadius(atomMeshes[sp.userData.idx].userData.el);
+    sp.scale.setScalar(r * 5);
   });
   bondGroup.visible = (currentMode === 'stick');
 }
@@ -451,9 +616,19 @@ function onAtomPicked(mesh) {
 function finishCoordinateSystem(origin, xAxis, yAxis) {
   clearCoordSystem();
   const z = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+  coordSystem = { origin: origin.clone(), xAxis: xAxis.clone(), yAxis: yAxis.clone(), zAxis: z.clone() };
   const len = axisLength;
+  let startOff = 0.35;
+  const originMesh = atomMeshes.find(m => m.position.distanceTo(origin) < 1e-3);
+  if (originMesh) startOff = atomRadius(originMesh.userData.el) + 0.3;
+
   const mk = (dir, colorHex, label) => {
-    coordGroup.add(new THREE.ArrowHelper(dir, origin, len, colorHex, len * 0.22, len * 0.08));
+    const start = origin.clone().add(dir.clone().multiplyScalar(startOff));
+    coordGroup.add(new THREE.ArrowHelper(dir, start, len, colorHex, len * 0.18, len * 0.06));
+    const neg = origin.clone().add(dir.clone().multiplyScalar(-len * 0.4));
+    const negStart = origin.clone().add(dir.clone().multiplyScalar(-startOff));
+    const g = new THREE.BufferGeometry().setFromPoints([neg, negStart]);
+    coordGroup.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 })));
     const tip = origin.clone().add(dir.clone().multiplyScalar(len * 1.12));
     const sp = makeTextSprite(label, '#' + colorHex.toString(16).padStart(6, '0'));
     sp.position.copy(tip);
@@ -467,11 +642,12 @@ function finishCoordinateSystem(origin, xAxis, yAxis) {
   om.position.copy(origin);
   coordGroup.add(om);
   $('btn-del-coord').disabled = false;
-  toast('已建立坐标系（x 红 · y 绿 · z 蓝）');
+  toast('已建立坐标系（x 红 · y 绿 · z 蓝），点击任意原子查看坐标');
 }
 
 function clearCoordSystem() {
   clearGroup(coordGroup);
+  coordSystem = null;
   $('btn-del-coord').disabled = true;
 }
 
@@ -491,9 +667,21 @@ function pick(event) {
 
 function setHover(mesh) {
   if (hovered === mesh) return;
-  if (hovered) hovered.material.emissive.setHex(0x000000);
   hovered = mesh;
-  if (mesh) mesh.material.emissive.setHex(0x666666);
+  if (!hoverRing) {
+    hoverRing = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.5, depthTest: false })
+    );
+    scene.add(hoverRing);
+  }
+  if (mesh) {
+    hoverRing.scale.setScalar(atomRadius(mesh.userData.el) * 1.14);
+    hoverRing.position.copy(mesh.position);
+    hoverRing.visible = true;
+  } else {
+    hoverRing.visible = false;
+  }
 }
 
 function atomTooltip(mesh) {
@@ -510,8 +698,49 @@ function showTooltip(x, y, text) {
 }
 function hideTooltip() { $('tooltip').classList.add('hidden'); }
 
+function markSelected(mesh) {
+  clearGroup(selectGroup);
+  if (!mesh) return;
+  const ring = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 14, 14),
+    new THREE.MeshBasicMaterial({ color: 0xff8c00, wireframe: true, transparent: true, opacity: 0.95, depthTest: false })
+  );
+  ring.scale.setScalar(atomRadius(mesh.userData.el) * 1.2);
+  ring.position.copy(mesh.position);
+  selectGroup.add(ring);
+}
+
+function clearAtomInfo() {
+  selectedAtom = null;
+  $('atom-info').classList.add('hidden');
+  clearGroup(selectGroup);
+}
+
+function showAtomInfo(mesh) {
+  const e = ELEMENTS[mesh.userData.el] || ELEMENTS.M;
+  selectedAtom = mesh;
+  $('atom-info-swatch').style.background = e.color;
+  $('atom-info-el').textContent = e.name;
+  const f = mesh.userData.frac;
+  $('atom-info-frac').textContent = f ? '(' + f.map(formatFrac).join(', ') + ')' : '—';
+  const sysRow = $('atom-info-sysrow');
+  if (coordSystem) {
+    const p = mesh.position.clone().sub(coordSystem.origin);
+    const x = p.dot(coordSystem.xAxis), y = p.dot(coordSystem.yAxis), z = p.dot(coordSystem.zAxis);
+    const fmt = v => (Math.abs(v) < 1e-9 ? '0.00' : v.toFixed(2));
+    $('atom-info-sys').textContent = '(' + fmt(x) + ', ' + fmt(y) + ', ' + fmt(z) + ')';
+    sysRow.classList.remove('hidden');
+  } else {
+    sysRow.classList.add('hidden');
+  }
+  $('atom-info').classList.remove('hidden');
+  markSelected(mesh);
+}
+
 function bindPointer() {
   const canvas = renderer.domElement;
+  let downX = 0, downY = 0;
+  canvas.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
   canvas.addEventListener('pointermove', e => {
     const hit = pick(e);
     if (hit) {
@@ -525,9 +754,15 @@ function bindPointer() {
     }
   });
   canvas.addEventListener('click', e => {
-    if (!coordState) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // 拖动不算点击
+    if (coordState) {
+      const hit = pick(e);
+      if (hit) { onAtomPicked(hit.object); hideTooltip(); }
+      return;
+    }
     const hit = pick(e);
-    if (hit) { onAtomPicked(hit.object); hideTooltip(); }
+    if (hit) { showAtomInfo(hit.object); }
+    else { clearAtomInfo(); }
   });
 }
 
@@ -808,6 +1043,14 @@ function bindUI() {
   showFrameEl.addEventListener('change', () => { showFrame = showFrameEl.checked; frameGroup.visible = showFrame; });
   showLabelsEl.addEventListener('change', () => { showLabels = showLabelsEl.checked; labelGroup.visible = showLabels; });
   showLegendEl.addEventListener('change', () => { showLegend = showLegendEl.checked; legendEl.classList.toggle('hidden', !showLegend); });
+
+  $('style-switcher').addEventListener('click', e => {
+    const b = e.target.closest('.style-chip');
+    if (!b) return;
+    applyStyle(b.dataset.style);
+    $('style-switcher').querySelectorAll('.style-chip').forEach(x => x.classList.toggle('active', x === b));
+  });
+  $('atom-info-close').addEventListener('click', clearAtomInfo);
 
   $('btn-add-coord').addEventListener('click', startCoordEditing);
   $('btn-del-coord').addEventListener('click', clearCoordSystem);
