@@ -107,7 +107,7 @@ let currentStruct = null;
 let currentMode = 'stick';
 let currentStyle = 'classic';
 let atomSize = 1.0;
-let axisLength = 8.0;
+let axisLength = 4.5;
 let showLabels = false;
 let showFrame = true;
 let showLegend = true;
@@ -460,6 +460,8 @@ function applyStyle(style) {
   applyMode();
   buildSpatialGuides();
   buildCoordLabels();
+  if (coordSystem) redrawCoordAxes();
+  if (coordState) drawCoordPreview();
 }
 
 function setupPixelRT() {
@@ -686,10 +688,23 @@ function stopCameraAnim() {
   }
 }
 
-function fitCamera(atoms, animate) {
+function cameraFitRadius(atoms) {
   let R2 = 0;
   atoms.forEach(a => { R2 = Math.max(R2, a.pos[0] * a.pos[0] + a.pos[1] * a.pos[1] + a.pos[2] * a.pos[2]); });
-  const R = Math.sqrt(R2) + 1.5;
+  if (coordSystem) {
+    const reach = axisLength + 0.9;
+    [coordSystem.xAxis, coordSystem.yAxis, coordSystem.zAxis].forEach(ax => {
+      const p = coordSystem.origin.clone().addScaledVector(ax, reach);
+      R2 = Math.max(R2, p.lengthSq());
+      const q = coordSystem.origin.clone().addScaledVector(ax, -reach * 0.3);
+      R2 = Math.max(R2, q.lengthSq());
+    });
+  }
+  return Math.sqrt(R2) + 1.5;
+}
+
+function fitCamera(atoms, animate) {
+  const R = cameraFitRadius(atoms);
   const d = Math.max(R * 2.1, 6);
   controls.minDistance = d * 0.25;
   controls.maxDistance = d * 6;
@@ -716,6 +731,26 @@ function fitCamera(atoms, animate) {
     mk(fromT.y, 0, v => { controls.target.y = v; }),
     mk(fromT.z, 0, v => { controls.target.z = v; }),
   ];
+}
+
+function ensureAxesVisible() {
+  if (!coordSystem) return;
+  const R = cameraFitRadius(currentAtoms);
+  const need = Math.max(R * 2.1, 6);
+  const target = controls.target.clone();
+  const dir = camera.position.clone().sub(target);
+  const cur = dir.length();
+  if (cur >= need * 0.98) return;
+  dir.normalize();
+  stopCameraAnim();
+  const apply = s => camera.position.copy(target).addScaledVector(dir, s);
+  const sp = new Spring(cur, {
+    damping: 1, response: 0.38, epsilon: 0.001,
+    onUpdate: apply,
+  });
+  if (prefersReducedMotion.matches) { apply(need); return; }
+  sp.setTarget(need);
+  cameraAnim = [sp];
 }
 
 function applyMode() {
@@ -746,6 +781,8 @@ function applyMode() {
     });
   }
   bondGroup.visible = (currentMode === 'stick');
+  if (coordSystem) redrawCoordAxes();
+  if (coordState) drawCoordPreview();
 }
 
 function updateHUD() {
@@ -763,10 +800,120 @@ function buildLegend(atoms) {
 }
 
 /* ---------- 坐标系（选点建系） ---------- */
+const AXIS_COLORS = { x: 0xef4444, y: 0x22c55e, z: 0x3b82f6 };
+
+function makeAxisLabelSprite(text, color) {
+  const pixel = (currentStyle === 'pixel');
+  const size = pixel ? 64 : 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const c = size / 2;
+  const r = size * 0.40;
+  ctx.beginPath();
+  ctx.arc(c, c, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = size * 0.055;
+  ctx.strokeStyle = 'rgba(15,23,42,0.78)';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(c, c, r * 0.78, Math.PI * 1.08, Math.PI * 1.72);
+  ctx.lineWidth = size * 0.04;
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = (pixel ? 'bold 34px' : 'bold 68px') + ' "Microsoft YaHei", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, c, c + size * 0.02);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = pixel ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.magFilter = pixel ? THREE.NearestFilter : THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(0.58, 0.58, 1);
+  return sp;
+}
+
+function drawAxisArrow(group, origin, dir, len, colorHex, label, startOff, opacity) {
+  const alpha = opacity === undefined ? 1 : opacity;
+  const color = new THREE.Color(colorHex);
+  const headLen = Math.min(Math.max(len * 0.075, 0.24), 0.5);
+  const headRadius = headLen * 0.42;
+  const shaftRadius = Math.min(0.06, Math.max(0.022, len * 0.008));
+  const tip = origin.clone().addScaledVector(dir, len);
+  const shaftStart = origin.clone().addScaledVector(dir, startOff);
+  const shaftLen = Math.max(0.01, len - startOff - headLen);
+  const mat = new THREE.MeshPhongMaterial({
+    color, shininess: 70, specular: 0xffffff,
+    emissive: color.clone().multiplyScalar(0.18),
+    transparent: alpha < 1, opacity: alpha,
+  });
+  const up = new THREE.Vector3(0, 1, 0);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(shaftRadius, shaftRadius, shaftLen, 18, 1), mat);
+  shaft.position.copy(shaftStart).addScaledVector(dir, shaftLen / 2);
+  shaft.quaternion.setFromUnitVectors(up, dir);
+  group.add(shaft);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headLen, 24, 1), mat);
+  head.position.copy(tip).addScaledVector(dir, -headLen / 2);
+  head.quaternion.setFromUnitVectors(up, dir);
+  group.add(head);
+  const negLen = Math.min(len * 0.32, 1.3);
+  const negStart = origin.clone().addScaledVector(dir, -(startOff * 0.8 + negLen));
+  const negMat = new THREE.MeshPhongMaterial({
+    color, transparent: true, opacity: 0.35 * alpha, depthWrite: false,
+    emissive: color.clone().multiplyScalar(0.15),
+  });
+  const neg = new THREE.Mesh(new THREE.CylinderGeometry(shaftRadius * 0.55, shaftRadius * 0.55, negLen, 12, 1), negMat);
+  neg.position.copy(negStart).addScaledVector(dir, negLen / 2);
+  neg.quaternion.setFromUnitVectors(up, dir);
+  group.add(neg);
+  const sp = makeAxisLabelSprite(label, '#' + color.getHexString());
+  sp.position.copy(origin).addScaledVector(dir, len + 0.3);
+  sp.material.opacity = alpha;
+  group.add(sp);
+}
+
+function addOriginMarker(group, origin) {
+  const mat = new THREE.MeshPhongMaterial({ color: 0x111827, shininess: 90, specular: 0xffffff });
+  const om = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 20), mat);
+  om.position.copy(origin);
+  group.add(om);
+}
+
+function originStartOffset(origin) {
+  const originMesh = atomMeshes.find(m => m.position.distanceTo(origin) < 1e-3);
+  return originMesh ? atomRadius(originMesh.userData.el) + 0.25 : 0.35;
+}
+
+function redrawCoordAxes() {
+  if (!coordGroup) return;
+  clearGroup(coordGroup);
+  if (!coordSystem) return;
+  const cs = coordSystem;
+  const startOff = originStartOffset(cs.origin);
+  drawAxisArrow(coordGroup, cs.origin, cs.xAxis, axisLength, AXIS_COLORS.x, 'x', startOff, 1);
+  drawAxisArrow(coordGroup, cs.origin, cs.yAxis, axisLength, AXIS_COLORS.y, 'y', startOff, 1);
+  drawAxisArrow(coordGroup, cs.origin, cs.zAxis, axisLength, AXIS_COLORS.z, 'z', startOff, 1);
+  addOriginMarker(coordGroup, cs.origin);
+}
+
+function drawCoordPreview() {
+  clearGroup(previewGroup);
+  if (!coordState || !coordState.origin) return;
+  const cs = coordState;
+  addOriginMarker(previewGroup, cs.origin);
+  if (cs.xAxis) drawAxisArrow(previewGroup, cs.origin, cs.xAxis, axisLength, AXIS_COLORS.x, 'x', cs.startOff, 0.9);
+  if (cs.yAxis) drawAxisArrow(previewGroup, cs.origin, cs.yAxis, axisLength, AXIS_COLORS.y, 'y', cs.startOff, 0.9);
+  if (cs.zPreview) drawAxisArrow(previewGroup, cs.origin, cs.zPreview, axisLength, AXIS_COLORS.z, 'z', cs.startOff, 0.55);
+}
+
 function startCoordEditing() {
   if (coordState) { cancelCoordEditing(); return; }
   if (!currentStruct) { toast('请先加载一个结构'); return; }
-  coordState = { step: 1, origin: null, xAxis: null };
+  coordState = { step: 1, origin: null, xAxis: null, yAxis: null, zPreview: null, startOff: 0.35 };
   clearGroup(previewGroup);
   updateCoordHint();
   $('btn-add-coord').classList.add('active');
@@ -784,13 +931,14 @@ function updateCoordHint() {
   const el2 = $('coord-hint2');
   if (!coordState) {
     el.classList.add('hidden');
-    el2.textContent = '点击「添加坐标系」后，依次点击：原点原子 → x 轴方向原子 → y 轴方向原子。';
+    el2.textContent = '点击「添加坐标系」后，依次点击：原点原子 → x 轴方向原子 → y 轴方向原子 → z 轴指向原子（可跳过）。';
     return;
   }
   let msg = '';
   if (coordState.step === 1) msg = '请点击一个原子作为原点 O';
   else if (coordState.step === 2) msg = '请点击一个原子确定 +x 轴方向';
-  else msg = '请点击一个原子确定 +y 轴方向（勿与原点、x 点共线）';
+  else if (coordState.step === 3) msg = '请点击一个原子确定 +y 轴方向（勿与原点、x 点共线）';
+  else msg = '请点击一个原子确定 +z 轴指向；点击空白处或按回车则按右手定则使用默认方向';
   el.textContent = msg;
   el.classList.remove('hidden');
   el2.textContent = msg;
@@ -801,68 +949,62 @@ function onAtomPicked(mesh) {
   const p = mesh.position.clone();
   if (coordState.step === 1) {
     coordState.origin = p.clone();
+    coordState.startOff = originStartOffset(p);
     coordState.step = 2;
-    clearGroup(previewGroup);
-    const mk = new THREE.Mesh(new THREE.SphereGeometry(0.14, 20, 20), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-    mk.position.copy(p);
-    previewGroup.add(mk);
+    drawCoordPreview();
     updateCoordHint();
   } else if (coordState.step === 2) {
     const dir = p.clone().sub(coordState.origin);
     if (dir.lengthSq() < 1e-6) { toast('请选择与原点不同的原子'); return; }
     coordState.xAxis = dir.normalize();
     coordState.step = 3;
-    clearGroup(previewGroup);
-    const mk = new THREE.Mesh(new THREE.SphereGeometry(0.14, 20, 20), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-    mk.position.copy(coordState.origin);
-    previewGroup.add(mk);
-    previewGroup.add(new THREE.ArrowHelper(coordState.xAxis, coordState.origin, axisLength, 0xef4444, axisLength * 0.25, axisLength * 0.08));
+    drawCoordPreview();
     updateCoordHint();
   } else if (coordState.step === 3) {
     const raw = p.clone().sub(coordState.origin);
     const dot = raw.dot(coordState.xAxis);
     const y = raw.clone().sub(coordState.xAxis.clone().multiplyScalar(dot));
     if (y.lengthSq() < 1e-6) { toast('三点共线，无法确定平面，请重新选择 y 轴原子'); return; }
-    y.normalize();
-    finishCoordinateSystem(coordState.origin, coordState.xAxis, y);
+    coordState.yAxis = y.normalize();
+    coordState.zPreview = new THREE.Vector3().crossVectors(coordState.xAxis, coordState.yAxis).normalize();
+    coordState.step = 4;
+    drawCoordPreview();
+    updateCoordHint();
+  } else if (coordState.step === 4) {
+    const raw = p.clone().sub(coordState.origin);
+    const along = raw.dot(coordState.zPreview);
+    if (Math.abs(along) < 1e-6) { toast('该原子在 x-y 平面内，无法指示 z 轴方向，请另选一个原子'); return; }
+    finishCoordinateSystem(coordState.origin, coordState.xAxis, coordState.yAxis,
+      coordState.zPreview.clone().multiplyScalar(along > 0 ? 1 : -1));
     cancelCoordEditing();
   }
 }
 
-function finishCoordinateSystem(origin, xAxis, yAxis) {
+function finishCoordinateSystem(origin, xAxis, yAxis, zHint) {
   clearCoordSystem();
   const z = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+  if (zHint && zHint.dot(z) < 0) z.negate();
   coordSystem = { origin: origin.clone(), xAxis: xAxis.clone(), yAxis: yAxis.clone(), zAxis: z.clone() };
-  const len = axisLength;
-  let startOff = 0.35;
-  const originMesh = atomMeshes.find(m => m.position.distanceTo(origin) < 1e-3);
-  if (originMesh) startOff = atomRadius(originMesh.userData.el) + 0.3;
-
-  const mk = (dir, colorHex, label) => {
-    const start = origin.clone().add(dir.clone().multiplyScalar(startOff));
-    coordGroup.add(new THREE.ArrowHelper(dir, start, len, colorHex, len * 0.18, len * 0.06));
-    const neg = origin.clone().add(dir.clone().multiplyScalar(-len * 0.4));
-    const negStart = origin.clone().add(dir.clone().multiplyScalar(-startOff));
-    const g = new THREE.BufferGeometry().setFromPoints([neg, negStart]);
-    coordGroup.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 })));
-    const tip = origin.clone().add(dir.clone().multiplyScalar(len * 1.12));
-    const sp = makeTextSprite(label, '#' + colorHex.toString(16).padStart(6, '0'));
-    sp.position.copy(tip);
-    sp.scale.set(0.5, 0.5, 1);
-    coordGroup.add(sp);
-  };
-  mk(xAxis, 0xef4444, 'x');
-  mk(yAxis, 0x22c55e, 'y');
-  mk(z, 0x3b82f6, 'z');
-  const om = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 20), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-  om.position.copy(origin);
-  coordGroup.add(om);
+  redrawCoordAxes();
+  ensureAxesVisible();
   $('btn-del-coord').disabled = false;
+  const flipBtn = $('btn-flip-z');
+  if (flipBtn) flipBtn.disabled = false;
   buildSpatialGuides();
   buildCoordLabels();
   if (selectedAtom) showAtomInfo(selectedAtom);
   haptic(10);
   toast('已建立坐标系（x 红 · y 绿 · z 蓝），点击任意原子查看坐标');
+}
+
+function flipZAxis() {
+  if (!coordSystem) return;
+  coordSystem.zAxis.multiplyScalar(-1).normalize();
+  redrawCoordAxes();
+  ensureAxesVisible();
+  if (selectedAtom) showAtomInfo(selectedAtom);
+  haptic(8);
+  toast('已翻转 z 轴正方向');
 }
 
 function clearCoordSystem() {
@@ -871,6 +1013,8 @@ function clearCoordSystem() {
   if (coordLabelGroup) clearSpatialGroup(coordLabelGroup);
   if (coordPointGroup) clearSpatialGroup(coordPointGroup);
   $('btn-del-coord').disabled = true;
+  const flipBtn = $('btn-flip-z');
+  if (flipBtn) flipBtn.disabled = true;
   buildSpatialGuides();
   if (selectedAtom) showAtomInfo(selectedAtom);
 }
@@ -1109,6 +1253,10 @@ function bindPointer() {
     if (coordState) {
       const hit = pick(e);
       if (hit) { onAtomPicked(hit.object); hideTooltip(); }
+      else if (coordState.step === 4) {
+        finishCoordinateSystem(coordState.origin, coordState.xAxis, coordState.yAxis, null);
+        cancelCoordEditing();
+      }
       return;
     }
     const hit = pick(e);
@@ -1542,6 +1690,8 @@ function bindUI() {
   axisLenEl.addEventListener('input', () => {
     axisLength = parseFloat(axisLenEl.value);
     axisLenVal.textContent = axisLength.toFixed(1);
+    if (coordSystem) redrawCoordAxes();
+    if (coordState) drawCoordPreview();
   });
 
   showFrameEl.addEventListener('change', () => { showFrame = showFrameEl.checked; frameGroup.visible = showFrame; });
@@ -1559,6 +1709,7 @@ function bindUI() {
 
   $('btn-add-coord').addEventListener('click', startCoordEditing);
   $('btn-del-coord').addEventListener('click', clearCoordSystem);
+  $('btn-flip-z').addEventListener('click', flipZAxis);
   $('reset-view').addEventListener('click', () => { if (currentStruct) fitCamera(currentAtoms, true); });
 
   aiProviderEl.addEventListener('change', () => { updateAiFields(); saveSettings(); });
@@ -1571,6 +1722,9 @@ function bindUI() {
       if (coordState) cancelCoordEditing();
       else if (!cameraModal.classList.contains('hidden')) closeCamera();
       else if (mobileQuery.matches && panelEl.classList.contains('open')) setPanelOpen(false);
+    } else if (e.key === 'Enter' && coordState && coordState.step === 4) {
+      finishCoordinateSystem(coordState.origin, coordState.xAxis, coordState.yAxis, null);
+      cancelCoordEditing();
     }
   });
 }
