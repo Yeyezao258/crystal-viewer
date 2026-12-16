@@ -875,7 +875,7 @@ function clearCoordSystem() {
   if (selectedAtom) showAtomInfo(selectedAtom);
 }
 
-/* ---------- 空间虚线参考框与坐标 ---------- */
+/* ---------- 坐标标签与点到坐标轴的虚线投影 ---------- */
 function spatialGuideColor() {
   if (currentStyle === 'neon') return 0x7dd3fc;
   if (currentStyle === 'pixel') return 0x3b4252;
@@ -897,72 +897,19 @@ function clearSpatialGroup(g) {
   }
 }
 
-function addDashedBoxEdges(group, corners, colors) {
-  const axes = [
-    { pairs: [[0, 1], [2, 3], [4, 5], [6, 7]], color: colors[0] },
-    { pairs: [[0, 2], [1, 3], [4, 6], [5, 7]], color: colors[1] },
-    { pairs: [[0, 4], [1, 5], [2, 6], [3, 7]], color: colors[2] },
-  ];
-  axes.forEach(({ pairs, color }) => {
-    const pos = [];
-    pairs.forEach(([i, j]) => {
-      pos.push(corners[i].x, corners[i].y, corners[i].z, corners[j].x, corners[j].y, corners[j].z);
-    });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const mat = new THREE.LineDashedMaterial({ color, dashSize: 0.16, gapSize: 0.12, transparent: true, opacity: 0.85 });
-    const line = new THREE.LineSegments(geo, mat);
-    line.computeLineDistances();
-    group.add(line);
-  });
+function addDashedLine(group, from, to, color) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([from.x, from.y, from.z, to.x, to.y, to.z], 3));
+  const mat = new THREE.LineDashedMaterial({ color, dashSize: 0.14, gapSize: 0.1, transparent: true, opacity: 0.95, depthTest: false });
+  const line = new THREE.Line(geo, mat);
+  line.computeLineDistances();
+  line.renderOrder = 5;
+  group.add(line);
 }
 
 function buildSpatialGuides() {
   if (!spatialGroup) return;
   clearSpatialGroup(spatialGroup);
-  if (!currentAtoms || !currentAtoms.length) { updateSpatialVisibility(); return; }
-  const pad = 0.7;
-  let corners;
-  if (coordSystem) {
-    const cs = coordSystem;
-    const xs = [0], ys = [0], zs = [0];
-    currentAtoms.forEach(a => {
-      const p = new THREE.Vector3(a.pos[0], a.pos[1], a.pos[2]).sub(cs.origin);
-      xs.push(p.dot(cs.xAxis)); ys.push(p.dot(cs.yAxis)); zs.push(p.dot(cs.zAxis));
-    });
-    const xMin = Math.min(...xs) - pad, xMax = Math.max(...xs) + pad;
-    const yMin = Math.min(...ys) - pad, yMax = Math.max(...ys) + pad;
-    const zMin = Math.min(...zs) - pad, zMax = Math.max(...zs) + pad;
-    corners = [];
-    for (let i = 0; i < 8; i++) {
-      const cx = (i & 1) ? xMax : xMin;
-      const cy = (i & 2) ? yMax : yMin;
-      const cz = (i & 4) ? zMax : zMin;
-      corners.push(cs.origin.clone()
-        .add(cs.xAxis.clone().multiplyScalar(cx))
-        .add(cs.yAxis.clone().multiplyScalar(cy))
-        .add(cs.zAxis.clone().multiplyScalar(cz)));
-    }
-  } else {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    currentAtoms.forEach(a => {
-      minX = Math.min(minX, a.pos[0]); maxX = Math.max(maxX, a.pos[0]);
-      minY = Math.min(minY, a.pos[1]); maxY = Math.max(maxY, a.pos[1]);
-      minZ = Math.min(minZ, a.pos[2]); maxZ = Math.max(maxZ, a.pos[2]);
-    });
-    minX -= pad; maxX += pad; minY -= pad; maxY += pad; minZ -= pad; maxZ += pad;
-    corners = [];
-    for (let i = 0; i < 8; i++) {
-      corners.push(new THREE.Vector3(
-        (i & 1) ? maxX : minX,
-        (i & 2) ? maxY : minY,
-        (i & 4) ? maxZ : minZ
-      ));
-    }
-  }
-  const c = spatialGuideColor();
-  const guideColors = coordSystem ? [0xef4444, 0x22c55e, 0x3b82f6] : [c, c, c];
-  addDashedBoxEdges(spatialGroup, corners, guideColors);
   updateSpatialVisibility();
 }
 
@@ -1026,15 +973,28 @@ function buildPointProjection(mesh) {
   clearSpatialGroup(coordPointGroup);
   if (!coordSystem || !mesh) { updateSpatialVisibility(); return; }
   const cs = coordSystem;
-  const [x, y, z] = atomCoordInSystem(mesh.position);
-  const corners = [];
-  for (let i = 0; i < 8; i++) {
-    corners.push(cs.origin.clone()
-      .add(cs.xAxis.clone().multiplyScalar((i & 1) ? x : 0))
-      .add(cs.yAxis.clone().multiplyScalar((i & 2) ? y : 0))
-      .add(cs.zAxis.clone().multiplyScalar((i & 4) ? z : 0)));
-  }
-  addDashedBoxEdges(coordPointGroup, corners, [0xef4444, 0x22c55e, 0x3b82f6]);
+  const p = mesh.position.clone();
+  const [x, y, z] = atomCoordInSystem(p);
+  const specs = [
+    { axis: cs.xAxis, val: x, color: 0xef4444, name: 'x' },
+    { axis: cs.yAxis, val: y, color: 0x22c55e, name: 'y' },
+    { axis: cs.zAxis, val: z, color: 0x3b82f6, name: 'z' },
+  ];
+  specs.forEach(({ axis, val, color, name }) => {
+    const foot = cs.origin.clone().add(axis.clone().multiplyScalar(val));
+    addDashedLine(coordPointGroup, p, foot, color);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 12, 12),
+      new THREE.MeshBasicMaterial({ color, depthTest: false })
+    );
+    dot.position.copy(foot);
+    dot.renderOrder = 6;
+    coordPointGroup.add(dot);
+    const lbl = makeCoordLabelSprite(name + ' = ' + fmtCoordValue(val));
+    lbl.position.copy(foot).add(axis.clone().multiplyScalar(val < 0 ? -0.5 : 0.5));
+    lbl.renderOrder = 7;
+    coordPointGroup.add(lbl);
+  });
   updateSpatialVisibility();
 }
 
