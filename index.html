@@ -116,7 +116,7 @@
           <div class="checks">
             <label><input type="checkbox" id="show-frame" checked> 晶胞边框</label>
             <label><input type="checkbox" id="show-labels"> 原子标签</label>
-            <label><input type="checkbox" id="show-spatial" checked> 空间虚线框与坐标</label>
+            <label><input type="checkbox" id="show-spatial" checked> 原子坐标与投影虚线</label>
             <label><input type="checkbox" id="show-legend" checked> 图例</label>
           </div>
           <div id="legend" class="legend"></div>
@@ -129,6 +129,7 @@
             <button id="btn-add-coord" class="btn">＋ 添加坐标系</button>
             <button id="btn-del-coord" class="btn danger" disabled>－ 删除坐标系</button>
           </div>
+          <p class="hint">建立坐标系后，点击任意原子，会从该原子向 x、y、z 轴分别引出虚线投影，并在轴上标出投影点与坐标值。</p>
           <label class="slider-row">坐标轴长度
             <input type="range" id="axis-len" min="2" max="20" step="0.5" value="8">
             <span id="axis-len-val">8.0</span>
