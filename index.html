@@ -124,17 +124,20 @@
 
         <section class="panel-section" id="sec-coord">
           <h2>④ 坐标系</h2>
-          <p class="hint" id="coord-hint2">点击「添加坐标系」后，依次点击：原点原子 → x 轴方向原子 → y 轴方向原子。</p>
+          <p class="hint" id="coord-hint2">点击「添加坐标系」后，依次点击：原点原子 → x 轴方向原子 → y 轴方向原子 → z 轴指向原子（可跳过）。</p>
           <div class="btn-row">
             <button id="btn-add-coord" class="btn">＋ 添加坐标系</button>
             <button id="btn-del-coord" class="btn danger" disabled>－ 删除坐标系</button>
           </div>
+          <div class="btn-row">
+            <button id="btn-flip-z" class="btn" disabled>⇅ 翻转 z 轴方向</button>
+          </div>
           <p class="hint">建立坐标系后，鼠标悬停在原子上可查看坐标；点击任意原子会从该原子向 x、y、z 轴分别引出虚线投影。</p>
           <label class="slider-row">坐标轴长度
-            <input type="range" id="axis-len" min="2" max="20" step="0.5" value="8">
-            <span id="axis-len-val">8.0</span>
+            <input type="range" id="axis-len" min="2" max="20" step="0.5" value="4.5">
+            <span id="axis-len-val">4.5</span>
           </label>
-          <p class="hint">坐标轴颜色：x 红 · y 绿 · z 蓝。轴线会超出晶胞；建系后点击任意原子可查看其在坐标系中的坐标。按 Esc 可取消建系。</p>
+          <p class="hint">坐标轴颜色：x 红 · y 绿 · z 蓝。建系时 z 轴默认按右手定则确定，可通过第 4 次点击或「翻转 z 轴方向」控制 z 轴正方向；也可以直接拖动「坐标轴长度」调整长短。按 Esc 可取消建系。</p>
         </section>
 
         <section class="panel-section" id="sec-help">
