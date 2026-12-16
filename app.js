@@ -955,16 +955,6 @@ function atomCoordInSystem(pos) {
 function buildCoordLabels() {
   if (!coordLabelGroup) return;
   clearSpatialGroup(coordLabelGroup);
-  if (!coordSystem || !currentAtoms || !currentAtoms.length) { updateSpatialVisibility(); return; }
-  currentAtoms.forEach((a, i) => {
-    const [x, y, z] = atomCoordInSystem(new THREE.Vector3(a.pos[0], a.pos[1], a.pos[2]));
-    const text = '(' + fmtCoordValue(x) + ', ' + fmtCoordValue(y) + ', ' + fmtCoordValue(z) + ')';
-    const sp = makeCoordLabelSprite(text);
-    const r = atomRadius(a.el);
-    sp.position.set(a.pos[0], a.pos[1] - r - 0.32, a.pos[2]);
-    sp.userData.idx = i;
-    coordLabelGroup.add(sp);
-  });
   updateSpatialVisibility();
 }
 
@@ -1039,7 +1029,12 @@ function setHover(mesh) {
 
 function atomTooltip(mesh) {
   const e = ELEMENTS[mesh.userData.el] || ELEMENTS.M;
-  return coordState ? (e.name + ' — 点击选择') : e.name;
+  if (coordState) return e.name + ' — 点击选择';
+  if (coordSystem) {
+    const [x, y, z] = atomCoordInSystem(mesh.position);
+    return e.name + '  (' + fmtCoordValue(x) + ', ' + fmtCoordValue(y) + ', ' + fmtCoordValue(z) + ')';
+  }
+  return e.name;
 }
 
 function showTooltip(x, y, text) {
