@@ -130,6 +130,7 @@ let showSpatial = true;
 let hoverRing = null;
 let usePixelation = false;
 let pixelRT = null, pixelScene = null, pixelCam = null;
+let cameraAnim = null;
 
 /* ---------- 视觉风格 ---------- */
 const PIXEL_SCALE = 4;
@@ -173,6 +174,77 @@ const cameraModal = $('camera-modal');
 const cameraVideo = $('camera-video');
 
 /* ---------- 通用工具 ---------- */
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/* 弹簧动画：response 为响应时间（秒），damping 为阻尼比（1 = 无过冲） */
+class Spring {
+  constructor(value, opts = {}) {
+    this.value = value;
+    this.target = opts.target !== undefined ? opts.target : value;
+    this.velocity = opts.velocity || 0;
+    this.damping = opts.damping !== undefined ? opts.damping : 1;
+    this.response = opts.response !== undefined ? opts.response : 0.35;
+    this.epsilon = opts.epsilon !== undefined ? opts.epsilon : 0.002;
+    this.onUpdate = opts.onUpdate || null;
+    this.onRest = opts.onRest || null;
+    this._raf = 0;
+    this._last = 0;
+    this._tick = this._tick.bind(this);
+  }
+  setTarget(target, velocity) {
+    this.target = target;
+    if (velocity !== undefined) this.velocity = velocity;
+    if (!this._raf) {
+      this._last = performance.now();
+      this._raf = requestAnimationFrame(this._tick);
+    }
+  }
+  stop() {
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this._raf = 0;
+  }
+  _tick(now) {
+    const dt = Math.min((now - this._last) / 1000, 0.032);
+    this._last = now;
+    this._step(dt);
+    if (this.onUpdate) this.onUpdate(this.value);
+    if (Math.abs(this.velocity) < this.epsilon && Math.abs(this.target - this.value) < this.epsilon) {
+      this.value = this.target;
+      this.velocity = 0;
+      if (this.onUpdate) this.onUpdate(this.value);
+      this._raf = 0;
+      if (this.onRest) this.onRest();
+      return;
+    }
+    this._raf = requestAnimationFrame(this._tick);
+  }
+  _step(dt) {
+    const omega = (2 * Math.PI) / Math.max(0.05, this.response);
+    const k = omega * omega;
+    const c = 2 * this.damping * omega;
+    const steps = Math.max(1, Math.ceil(dt / 0.004));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const a = -k * (this.value - this.target) - c * this.velocity;
+      this.velocity += a * h;
+      this.value += this.velocity * h;
+    }
+  }
+}
+
+/* 动量投射与边界橡皮筋（像素/秒 -> 终点像素） */
+function projectMomentum(velocity, decelerationRate = 0.998) {
+  return (velocity / 1000) * decelerationRate / (1 - decelerationRate);
+}
+function rubberband(overshoot, dimension, constant = 0.55) {
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
+}
+function haptic(ms) {
+  if (navigator.vibrate && !prefersReducedMotion.matches) {
+    try { navigator.vibrate(ms); } catch (e) {}
+  }
+}
+
 function clearGroup(g) {
   while (g.children.length) g.remove(g.children[0]);
 }
@@ -183,9 +255,9 @@ function dist3(a, b) {
 function toast(msg) {
   const t = $('toast');
   t.textContent = msg;
-  t.classList.remove('hidden');
+  t.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
+  toast._t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
 function makeTextSprite(text, color) {
@@ -437,6 +509,7 @@ function initScene() {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.target.set(0, 0, 0);
+  controls.addEventListener('start', stopCameraAnim);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
   const key = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -471,6 +544,7 @@ function onResize() {
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   if (pixelRT) setupPixelRT();
+  if (mobileQuery.matches && !sheetDrag) applySheetProgress(sheetProgress);
 }
 
 function animate() {
@@ -605,16 +679,43 @@ function loadStructure(struct) {
   fitCamera(atoms);
 }
 
-function fitCamera(atoms) {
+function stopCameraAnim() {
+  if (cameraAnim) {
+    cameraAnim.forEach(s => s.stop());
+    cameraAnim = null;
+  }
+}
+
+function fitCamera(atoms, animate) {
   let R2 = 0;
   atoms.forEach(a => { R2 = Math.max(R2, a.pos[0] * a.pos[0] + a.pos[1] * a.pos[1] + a.pos[2] * a.pos[2]); });
   const R = Math.sqrt(R2) + 1.5;
   const d = Math.max(R * 2.1, 6);
-  camera.position.set(d * 0.75, d * 0.55, d * 0.75);
-  controls.target.set(0, 0, 0);
   controls.minDistance = d * 0.25;
   controls.maxDistance = d * 6;
-  controls.update();
+  stopCameraAnim();
+  const px = d * 0.75, py = d * 0.55, pz = d * 0.75;
+  if (!animate || prefersReducedMotion.matches) {
+    camera.position.set(px, py, pz);
+    controls.target.set(0, 0, 0);
+    controls.update();
+    return;
+  }
+  const from = camera.position.clone();
+  const fromT = controls.target.clone();
+  const mk = (start, to, set) => {
+    const s = new Spring(start, { damping: 1, response: 0.4, epsilon: 0.001, onUpdate: set });
+    s.setTarget(to);
+    return s;
+  };
+  cameraAnim = [
+    mk(from.x, px, v => { camera.position.x = v; }),
+    mk(from.y, py, v => { camera.position.y = v; }),
+    mk(from.z, pz, v => { camera.position.z = v; }),
+    mk(fromT.x, 0, v => { controls.target.x = v; }),
+    mk(fromT.y, 0, v => { controls.target.y = v; }),
+    mk(fromT.z, 0, v => { controls.target.z = v; }),
+  ];
 }
 
 function applyMode() {
@@ -760,6 +861,7 @@ function finishCoordinateSystem(origin, xAxis, yAxis) {
   buildSpatialGuides();
   buildCoordLabels();
   if (selectedAtom) showAtomInfo(selectedAtom);
+  haptic(10);
   toast('已建立坐标系（x 红 · y 绿 · z 蓝），点击任意原子查看坐标');
 }
 
@@ -1061,11 +1163,14 @@ function bindPointer() {
 }
 
 /* ---------- 相机 / 上传 ---------- */
+let capturing = false;
+
 function isCameraUsable() {
   return window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
 }
 
 async function openCamera() {
+  capturing = false;
   const err = $('camera-error');
   err.classList.add('hidden');
   cameraModal.classList.remove('hidden');
@@ -1112,14 +1217,27 @@ async function switchCamera() {
 }
 
 function capturePhoto() {
+  if (capturing) return;
   if (!cameraVideo.videoWidth) { toast('相机尚未就绪，请稍候'); return; }
+  capturing = true;
   const cv = document.createElement('canvas');
   cv.width = cameraVideo.videoWidth;
   cv.height = cameraVideo.videoHeight;
   cv.getContext('2d').drawImage(cameraVideo, 0, 0, cv.width, cv.height);
   const dataUrl = cv.toDataURL('image/jpeg', 0.85);
-  closeCamera();
-  submitImage(dataUrl);
+  haptic(12);
+  const flash = $('camera-flash');
+  if (flash && !prefersReducedMotion.matches) {
+    flash.classList.remove('flash');
+    void flash.offsetWidth;
+    flash.classList.add('flash');
+  }
+  const delay = prefersReducedMotion.matches ? 0 : 160;
+  setTimeout(() => {
+    capturing = false;
+    closeCamera();
+    submitImage(dataUrl);
+  }, delay);
 }
 
 function onFileChosen() {
@@ -1253,13 +1371,149 @@ function matchStructure(text) {
   return null;
 }
 
-/* ---------- 面板 / 结构库 ---------- */
-function setPanelOpen(open) {
-  panelEl.classList.toggle('open', open);
-  backdropEl.classList.toggle('show', open);
+/* ---------- 面板 / 底部抽屉（手势 + 弹簧） ---------- */
+const mobileQuery = window.matchMedia('(max-width: 840px)');
+let sheetSpring = null;
+let sheetProgress = 0;
+let sheetDrag = null;
+
+function getSheetHeight() {
+  const h = panelEl.offsetHeight;
+  return h > 0 ? h : window.innerHeight * 0.72;
 }
-function closePanelOnMobile() { if (window.innerWidth <= 840) setPanelOpen(false); }
-function openLibrary() { setPanelOpen(true); $('sec-library').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+function applySheetProgress(p) {
+  sheetProgress = p;
+  if (!mobileQuery.matches) return;
+  const h = getSheetHeight();
+  panelEl.style.transform = 'translate3d(0,' + ((1 - p) * h).toFixed(2) + 'px,0)';
+  const bd = Math.max(0, Math.min(1, p));
+  backdropEl.style.opacity = String(bd);
+  backdropEl.style.pointerEvents = bd > 0.02 ? 'auto' : 'none';
+  backdropEl.classList.toggle('show', bd > 0.001);
+}
+
+function ensureSheetSpring() {
+  if (!sheetSpring) {
+    sheetSpring = new Spring(sheetProgress, { damping: 1, response: 0.35, onUpdate: applySheetProgress });
+  }
+  return sheetSpring;
+}
+
+function setSheetState(open) {
+  panelEl.classList.toggle('open', open);
+  $('menu-btn').setAttribute('aria-expanded', String(open));
+}
+
+function setPanelOpen(open) {
+  $('menu-btn').setAttribute('aria-expanded', String(open));
+  if (!mobileQuery.matches) {
+    panelEl.classList.toggle('open', open);
+    return;
+  }
+  setSheetState(open);
+  const sp = ensureSheetSpring();
+  if (prefersReducedMotion.matches) {
+    sp.stop();
+    sp.value = open ? 1 : 0;
+    sp.target = sp.value;
+    sp.velocity = 0;
+    applySheetProgress(sp.value);
+  } else {
+    sp.setTarget(open ? 1 : 0);
+  }
+}
+
+function closePanelOnMobile() { if (mobileQuery.matches) setPanelOpen(false); }
+function openLibrary() {
+  setPanelOpen(true);
+  $('sec-library').scrollIntoView({ behavior: prefersReducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
+}
+
+function bindSheetDrag() {
+  const handle = $('panel-handle');
+  if (!handle) return;
+  handle.addEventListener('pointerdown', e => {
+    if (!mobileQuery.matches) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const sp = ensureSheetSpring();
+    sp.stop();
+    sheetDrag = {
+      id: e.pointerId,
+      startY: e.clientY,
+      startProgress: sheetProgress,
+      history: [{ t: performance.now(), y: e.clientY }],
+    };
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    panelEl.classList.add('dragging');
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!sheetDrag || e.pointerId !== sheetDrag.id) return;
+    if (e.cancelable) e.preventDefault();
+    const h = getSheetHeight();
+    const baseY = (1 - sheetDrag.startProgress) * h;
+    let y = baseY + (e.clientY - sheetDrag.startY);
+    if (y < 0) y = -rubberband(-y, h * 0.5);
+    else if (y > h) y = h + rubberband(y - h, h * 0.5);
+    applySheetProgress(1 - y / h);
+    const now = performance.now();
+    sheetDrag.history.push({ t: now, y: e.clientY });
+    while (sheetDrag.history.length > 2 && now - sheetDrag.history[0].t > 100) sheetDrag.history.shift();
+  });
+  const finish = e => {
+    if (!sheetDrag || e.pointerId !== sheetDrag.id) return;
+    const h = getSheetHeight();
+    const hist = sheetDrag.history;
+    let vy = 0;
+    if (hist.length >= 2) {
+      const first = hist[0], last = hist[hist.length - 1];
+      const dt = (last.t - first.t) / 1000;
+      if (dt > 0.004) vy = (last.y - first.y) / dt;
+    }
+    sheetDrag = null;
+    panelEl.classList.remove('dragging');
+    const currentY = (1 - sheetProgress) * h;
+    const projectedY = currentY + projectMomentum(vy, 0.998);
+    const open = projectedY < h * 0.5;
+    setSheetState(open);
+    const sp = ensureSheetSpring();
+    if (prefersReducedMotion.matches) {
+      sp.stop();
+      sp.value = open ? 1 : 0;
+      sp.target = sp.value;
+      sp.velocity = 0;
+      applySheetProgress(sp.value);
+    } else {
+      sp.damping = Math.abs(vy) > 120 ? 0.8 : 1.0;
+      sp.response = 0.3;
+      sp.setTarget(open ? 1 : 0, -vy / h);
+    }
+  };
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+}
+
+function initSheet() {
+  const onChange = () => {
+    if (!mobileQuery.matches) {
+      if (sheetSpring) sheetSpring.stop();
+      sheetSpring = null;
+      sheetDrag = null;
+      sheetProgress = 0;
+      panelEl.classList.remove('dragging');
+      panelEl.style.transform = '';
+      backdropEl.style.opacity = '';
+      backdropEl.style.pointerEvents = '';
+      backdropEl.classList.remove('show');
+    } else {
+      applySheetProgress(panelEl.classList.contains('open') ? 1 : 0);
+    }
+  };
+  if (mobileQuery.addEventListener) mobileQuery.addEventListener('change', onChange);
+  else if (mobileQuery.addListener) mobileQuery.addListener(onChange);
+  applySheetProgress(mobileQuery.matches && panelEl.classList.contains('open') ? 1 : 0);
+}
 
 function buildLibrary() {
   libraryEl.innerHTML = STRUCTURES.map(s =>
@@ -1306,6 +1560,7 @@ function bindUI() {
   $('camera-close').addEventListener('click', closeCamera);
   $('camera-capture').addEventListener('click', capturePhoto);
   $('camera-switch').addEventListener('click', switchCamera);
+  cameraModal.addEventListener('click', e => { if (e.target === cameraModal) closeCamera(); });
   $('btn-upload').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', onFileChosen);
 
@@ -1313,7 +1568,7 @@ function bindUI() {
     const card = e.target.closest('.lib-card');
     if (!card) return;
     const s = STRUCTURES.find(x => x.id === card.dataset.id);
-    if (s) { loadStructure(s); highlightLibraryCard(s.id); closePanelOnMobile(); }
+    if (s) { haptic(6); loadStructure(s); highlightLibraryCard(s.id); closePanelOnMobile(); }
   });
 
   modelModeEl.addEventListener('click', e => {
@@ -1349,15 +1604,18 @@ function bindUI() {
 
   $('btn-add-coord').addEventListener('click', startCoordEditing);
   $('btn-del-coord').addEventListener('click', clearCoordSystem);
-  $('reset-view').addEventListener('click', () => { if (currentStruct) fitCamera(currentAtoms); });
+  $('reset-view').addEventListener('click', () => { if (currentStruct) fitCamera(currentAtoms, true); });
 
   aiProviderEl.addEventListener('change', () => { updateAiFields(); saveSettings(); });
   [aiKeyEl, aiModelEl, aiBaseEl].forEach(el => el.addEventListener('change', saveSettings));
+
+  bindSheetDrag();
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       if (coordState) cancelCoordEditing();
       else if (!cameraModal.classList.contains('hidden')) closeCamera();
+      else if (mobileQuery.matches && panelEl.classList.contains('open')) setPanelOpen(false);
     }
   });
 }
@@ -1376,6 +1634,7 @@ function init() {
   initScene();
   bindPointer();
   bindUI();
+  initSheet();
 
   const params = new URLSearchParams(location.search);
   const pStyle = params.get('style');
