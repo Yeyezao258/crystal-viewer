@@ -1394,9 +1394,14 @@ async function recognize(dataUrl) {
   const model = aiModelEl.value.trim();
   const base = aiBaseEl.value.trim();
   const prompt = buildRecognitionPrompt();
-  const text = (provider === 'gemini')
-    ? await callGemini(key, model, dataUrl, prompt)
-    : await callOpenAI(base, key, model, dataUrl, prompt);
+  let text;
+  if (provider === 'gemini') {
+    text = await callGemini(key, model, dataUrl, prompt);
+  } else if (provider === 'deepseek') {
+    text = await callOpenAI('https://api.deepseek.com', key, model || 'deepseek-flash', dataUrl, prompt);
+  } else {
+    text = await callOpenAI(base, key, model, dataUrl, prompt);
+  }
   return matchStructure(text);
 }
 
@@ -1432,7 +1437,14 @@ async function callOpenAI(base, key, model, dataUrl, prompt) {
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error('接口返回 ' + r.status + '（请检查 Key / 模型 / 地址）');
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const ej = await r.json();
+      if (ej && ej.error && ej.error.message) detail = '：' + ej.error.message;
+    } catch (e) {}
+    throw new Error('接口返回 ' + r.status + detail + '（请检查 Key / 模型 / 地址）');
+  }
   const j = await r.json();
   return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
 }
@@ -1651,7 +1663,11 @@ function loadSettings() {
   updateAiFields();
 }
 function updateAiFields() {
-  aiBaseEl.closest('.field').style.display = (aiProviderEl.value === 'openai') ? '' : 'none';
+  const provider = aiProviderEl.value;
+  aiBaseEl.closest('.field').style.display = (provider === 'openai') ? '' : 'none';
+  aiModelEl.placeholder = provider === 'deepseek'
+    ? '留空用 deepseek-flash'
+    : (provider === 'gemini' ? '留空用 gemini-2.0-flash' : '留空用 gpt-4o-mini');
 }
 
 /* ---------- 事件绑定 ---------- */
