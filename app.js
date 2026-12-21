@@ -20,6 +20,7 @@ const ELEMENTS = {
   O:  { name: '氧原子 O',    zh: 'O',     color: '#ef4444', r: 66,  ball: 0.26 },
   Si: { name: '硅原子 Si',   zh: 'Si',    color: '#b45309', r: 117, ball: 0.26 },
   Ti: { name: '钛离子 Ti⁴⁺', zh: 'Ti⁴⁺', color: '#9ca3af', r: 61,  ball: 0.26 },
+  K:  { name: '钾离子 K⁺',   zh: 'K⁺',   color: '#f97316', r: 138, ball: 0.26 },
 };
 
 const L = 4; // 立方晶胞世界边长
@@ -94,6 +95,7 @@ const STRUCTURES = [
   { id: 'diamond', name: '金刚石', formula: 'C', category: '共价晶体', desc: '碳原子面心立方 + 4 个内部碳原子', frame: 'cubic', scale: 4/357, build() { return atomsFrom('C', CORNERS.concat(FACES).concat(TETRA_HALF)); } },
   { id: 'co2', name: '干冰（CO₂）', formula: 'CO₂', category: '分子晶体', desc: 'CO₂ 线性分子面心立方排列', frame: 'cubic', scale: 4/562, build: buildCO2 },
   { id: 'perovskite', name: '钙钛矿（CaTiO₃）', formula: 'CaTiO₃', category: '离子晶体', desc: 'Ca²⁺ 顶点，Ti⁴⁺ 体心，O²⁻ 面心', frame: 'cubic', scale: 4/384, build() { return atomsFrom('Ca', CORNERS).concat(atomsFrom('Ti', [[0.5,0.5,0.5]])).concat(atomsFrom('O', FACES)); } },
+  { id: 'kcaf3', name: '钾钙氟（KCaF₃，钙钛矿型）', formula: 'KCaF₃', category: '离子晶体', desc: 'K⁺ 顶点，Ca²⁺ 体心，F⁻ 面心', frame: 'cubic', scale: 4/440, build() { return atomsFrom('K', CORNERS).concat(atomsFrom('Ca', [[0.5,0.5,0.5]])).concat(atomsFrom('F', FACES)); } },
   { id: 'graphite', name: '石墨', formula: 'C', category: '共价晶体', desc: '层状六方结构，层内共价键', frame: 'hex', scale: 2.0/246, build: buildGraphite },
   { id: 'hcp', name: '六方最密堆积', formula: 'HCP', category: '金属晶体', desc: 'AB 两层最密堆积，配位数 12', frame: 'hex', scale: 1.6/250, build: buildHCP },
 ];
@@ -143,7 +145,7 @@ const STYLES = {
 /* 像素风格限色宝石调色板（每类原子的主色） */
 const PIXEL_COLORS = {
   M: '#a9b8e8', M2: '#f2b880', Na: '#a78bfa', Cl: '#4ade80', Cs: '#fbbf24',
-  Ca: '#34d399', F: '#bef264', Zn: '#94a3b8', S: '#fde047', C: '#64748b',
+  Ca: '#34d399', F: '#bef264', Zn: '#94a3b8', S: '#fde047', C: '#64748b', K: '#fb923c',
   O: '#f87171', Si: '#f59e0b', Ti: '#cbd5e1',
 };
 const sphereGeo = new THREE.SphereGeometry(1, 36, 36);
@@ -1383,8 +1385,9 @@ function submitImage(dataUrl) {
 
 /* ---------- AI 识别 ---------- */
 function buildRecognitionPrompt() {
-  const list = STRUCTURES.map(s => '- ' + s.id + '：' + s.name + '（' + s.formula + '）').join('\n');
-  return '你是高中化学晶体结构识别助手。请判断这张图片展示的晶胞属于下面哪一种结构：\n' + list +
+  const list = STRUCTURES.map(s => '- ' + s.id + '：' + s.name + '（' + s.formula + '）' + s.desc).join('\n');
+  return '你是高中化学晶体结构识别助手。请根据图片中的元素符号、原子颜色/大小以及它们在晶胞中的位置（顶点、棱心、面心、体心、内部等），判断这张图片展示的晶胞属于下面哪一种结构：\n' + list +
+    '\n注意：如果图片中的元素与某个条目完全一致，请优先返回该条目 id；如果元素不同但原子排布方式与某条目相同（属于同一种结构类型），也请返回该结构类型对应的 id。' +
     '\n请只返回一个 JSON 对象，格式为 {"id":"结构id"}，不要输出其他任何内容。如果无法确定，返回 {"id":"unknown"}。';
 }
 
@@ -1467,6 +1470,7 @@ function matchStructure(text) {
     ['cscl', ['cscl', '氯化铯', 'cesium chloride', 'caesium chloride']],
     ['caf2', ['caf2', 'caf₂', '氟化钙', '萤石', 'fluorite', 'calcium fluoride']],
     ['zns', ['zns', '闪锌矿', '硫化锌', 'sphalerite', 'zinc blende']],
+    ['kcaf3', ['kcaf3', 'kcaf₃', 'kca f₃', '氟化钾钙', '钾钙氟']],
     ['diamond', ['金刚石', '钻石', 'diamond']],
     ['graphite', ['石墨', 'graphite', 'graphene']],
     ['co2', ['co2', 'co₂', '干冰', '二氧化碳', 'dry ice', 'carbon dioxide']],
