@@ -23,6 +23,47 @@ const ELEMENTS = {
   K:  { name: '钾离子 K⁺',   zh: 'K⁺',   color: '#f97316', r: 138, ball: 0.26 },
 };
 
+/* 全部 118 种元素（原子半径 pm 为近似值；颜色按符号自动分配） */
+const ELEMENT_DATA = [
+  ['H','氢',53],['He','氦',31],['Li','锂',167],['Be','铍',112],['B','硼',87],['C','碳',77],['N','氮',75],['O','氧',73],['F','氟',72],['Ne','氖',38],
+  ['Na','钠',190],['Mg','镁',145],['Al','铝',118],['Si','硅',111],['P','磷',98],['S','硫',88],['Cl','氯',79],['Ar','氩',71],['K','钾',243],['Ca','钙',194],
+  ['Sc','钪',184],['Ti','钛',176],['V','钒',171],['Cr','铬',166],['Mn','锰',161],['Fe','铁',156],['Co','钴',152],['Ni','镍',149],['Cu','铜',145],['Zn','锌',142],
+  ['Ga','镓',136],['Ge','锗',125],['As','砷',114],['Se','硒',103],['Br','溴',94],['Kr','氪',88],['Rb','铷',265],['Sr','锶',219],['Y','钇',212],['Zr','锆',206],
+  ['Nb','铌',198],['Mo','钼',190],['Tc','锝',183],['Ru','钌',178],['Rh','铑',173],['Pd','钯',169],['Ag','银',165],['Cd','镉',161],['In','铟',156],['Sn','锡',145],
+  ['Sb','锑',133],['Te','碲',123],['I','碘',115],['Xe','氙',108],['Cs','铯',298],['Ba','钡',253],['La','镧',226],['Ce','铈',210],['Pr','镨',247],['Nd','钕',206],
+  ['Pm','钷',205],['Sm','钐',238],['Eu','铕',231],['Gd','钆',233],['Tb','铽',225],['Dy','镝',228],['Ho','钬',226],['Er','铒',226],['Tm','铥',222],['Yb','镱',222],
+  ['Lu','镥',217],['Hf','铪',208],['Ta','钽',200],['W','钨',193],['Re','铼',188],['Os','锇',185],['Ir','铱',180],['Pt','铂',177],['Au','金',174],['Hg','汞',171],
+  ['Tl','铊',156],['Pb','铅',154],['Bi','铋',143],['Po','钋',135],['At','砹',127],['Rn','氡',120],['Fr','钫',348],['Ra','镭',215],['Ac','锕',195],['Th','钍',180],
+  ['Pa','镤',180],['U','铀',175],['Np','镎',175],['Pu','钚',175],['Am','镅',175],['Cm','锔',176],['Bk','锫',176],['Cf','锎',176],['Es','锿',176],['Fm','镄',176],
+  ['Md','钔',176],['No','锘',176],['Lr','铹',176],['Rf','Rf',157],['Db','Db',149],['Sg','Sg',143],['Bh','Bh',141],['Hs','Hs',134],['Mt','Mt',129],['Ds','Ds',128],
+  ['Rg','Rg',121],['Cn','Cn',122],['Nh','Nh',136],['Fl','Fl',143],['Mc','Mc',162],['Lv','Lv',175],['Ts','Ts',165],['Og','Og',157],
+];
+
+function hslToHex(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  s /= 100; l /= 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  const to = v => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return '#' + to(r) + to(g) + to(b);
+}
+
+ELEMENT_DATA.forEach(([sym, zhName, r], i) => {
+  if (ELEMENTS[sym]) return;
+  ELEMENTS[sym] = {
+    name: zhName === sym ? sym : zhName + ' ' + sym,
+    zh: sym,
+    color: hslToHex((i * 137.508) % 360, 64, 52),
+    r,
+    ball: 0.26,
+  };
+});
+
 const L = 4; // 立方晶胞世界边长
 
 function cubic(frac) {
@@ -1369,7 +1410,7 @@ function submitImage(dataUrl) {
   ai.textContent = '正在识别…';
   recognize(dataUrl).then(s => {
     if (s) {
-      ai.innerHTML = '识别结果：<b>' + s.name + '</b>（' + s.formula + '）';
+      ai.textContent = '识别结果：' + s.name + (s.formula ? '（' + s.formula + '）' : '');
       loadStructure(s);
       highlightLibraryCard(s.id);
       toast('已自动搭建：' + s.name);
@@ -1386,9 +1427,108 @@ function submitImage(dataUrl) {
 /* ---------- AI 识别 ---------- */
 function buildRecognitionPrompt() {
   const list = STRUCTURES.map(s => '- ' + s.id + '：' + s.name + '（' + s.formula + '）' + s.desc).join('\n');
-  return '你是高中化学晶体结构识别助手。请根据图片中的元素符号、原子颜色/大小以及它们在晶胞中的位置（顶点、棱心、面心、体心、内部等），判断这张图片展示的晶胞属于下面哪一种结构：\n' + list +
-    '\n注意：如果图片中的元素与某个条目完全一致，请优先返回该条目 id；如果元素不同但原子排布方式与某条目相同（属于同一种结构类型），也请返回该结构类型对应的 id。' +
-    '\n请只返回一个 JSON 对象，格式为 {"id":"结构id"}，不要输出其他任何内容。如果无法确定，返回 {"id":"unknown"}。';
+  return '你是高中化学晶体结构识别助手。请根据图片中的元素符号、原子颜色/大小以及它们在晶胞中的位置（顶点、棱心、面心、体心、内部等），判断这张图片展示的晶胞。\n' +
+    '一、优先匹配下列结构库条目：\n' + list + '\n' +
+    '如果图片中的元素与某个条目完全一致，优先返回该条目 id；如果元素不同但原子排布方式与某条目相同（属于同一种结构类型），也请返回该结构类型对应的 id。\n' +
+    '二、如果结构库中没有合适条目，请返回自定义晶胞 JSON：\n' +
+    '{"id":"custom","name":"结构名称","formula":"化学式","lattice":晶胞边长pm,"atoms":[{"el":"元素符号","frac":[x,y,z]}]}\n' +
+    '其中 frac 为 0~1 的分数坐标（按立方晶胞，x 向右、y 向上、z 向前）；lattice 为晶胞边长（单位 pm），不确定时可省略。必须把图中画出的全部原子逐一列出——例如立方晶胞的 8 个顶点、6 个面心、12 个棱心、体心等都要分别写出来，不能只写独立原子数或只写不对称单元。元素符号使用标准写法（如 K、Ca、F），元素周期表中的任意元素都可以使用。\n' +
+    '三、返回格式：只返回一个 JSON 对象，结构库匹配时格式为 {"id":"结构id"}；无法确定时返回 {"id":"unknown"}。不要输出其他任何内容。';
+}
+
+function ensureElementSymbol(raw) {
+  const letters = String(raw == null ? '' : raw).replace(/[^A-Za-z]/g, '');
+  if (!letters) return null;
+  const sym = letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase();
+  if (ELEMENTS[sym]) return sym;
+  const hash = Array.from(sym).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
+  ELEMENTS[sym] = {
+    name: sym,
+    zh: sym,
+    color: hslToHex((hash * 137.508) % 360, 62, 52),
+    r: 120,
+    ball: 0.26,
+  };
+  return sym;
+}
+
+function parseFracValue(v) {
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (/^-?\d+(?:\.\d+)?\/\d+(?:\.\d+)?$/.test(s)) {
+      const p = s.split('/');
+      return Number(p[0]) / Number(p[1]);
+    }
+    return Number(s);
+  }
+  return Number(v);
+}
+
+function extractJsonObject(text) {
+  const s = String(text || '').replace(/```(?:json)?/gi, '');
+  try { return JSON.parse(s.trim()); } catch (e) {}
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '{') continue;
+    let depth = 0, inStr = false, esc = false;
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(s.slice(i, j + 1)); } catch (e) {}
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function makeCustomStructure(spec) {
+  if (!spec || !Array.isArray(spec.atoms) || !spec.atoms.length) return null;
+  const atoms = [];
+  const seen = new Set();
+  spec.atoms.slice(0, 260).forEach(a => {
+    if (!a) return;
+    const el = ensureElementSymbol(typeof a === 'string' ? a : (a.el || a.element || a.symbol || a.atom));
+    const f = Array.isArray(a.frac) ? a.frac : (Array.isArray(a.fractional) ? a.fractional : (Array.isArray(a.pos) ? a.pos : (Array.isArray(a.position) ? a.position : null)));
+    if (!el || !f || f.length < 3) return;
+    const frac = [0, 1, 2].map(k => parseFracValue(f[k]));
+    if (frac.some(v => !Number.isFinite(v) || v < -0.05 || v > 1.05)) return;
+    for (let k = 0; k < 3; k++) frac[k] = Math.min(1, Math.max(0, frac[k]));
+    const key = el + '|' + frac.map(v => v.toFixed(4)).join(',');
+    if (seen.has(key)) return;
+    seen.add(key);
+    atoms.push({ el, frac });
+  });
+  if (!atoms.length) return null;
+  const lattice = Number(spec.lattice) > 0 ? Number(spec.lattice) : 400;
+  const scale = 4 / Math.min(2000, Math.max(150, lattice));
+  const counts = {};
+  atoms.forEach(a => { counts[a.el] = (counts[a.el] || 0) + 1; });
+  const formula = String(spec.formula || Object.keys(counts).map(el => el + (counts[el] > 1 ? counts[el] : '')).join('')).slice(0, 60);
+  const name = String(spec.name || 'AI 自定义结构').slice(0, 60);
+  const desc = String(spec.desc || ('AI 生成 · ' + atoms.length + ' 个原子')).slice(0, 90);
+  return {
+    id: 'custom',
+    name,
+    formula,
+    category: String(spec.category || 'AI 识别').slice(0, 30),
+    desc,
+    frame: 'cubic',
+    scale,
+    build() {
+      return atoms.map(a => ({ el: a.el, frac: a.frac.slice(), pos: cubic(a.frac) }));
+    },
+  };
 }
 
 async function recognize(dataUrl) {
@@ -1455,8 +1595,14 @@ async function callOpenAI(base, key, model, dataUrl, prompt) {
 function matchStructure(text) {
   const s = String(text || '');
   let id = null;
-  const m = s.match(/\{[\s\S]*\}/);
-  if (m) { try { const o = JSON.parse(m[0]); id = o.id || o.structure || o.name; } catch (e) {} }
+  const o = extractJsonObject(s);
+  if (o) {
+    if (Array.isArray(o.atoms) && o.atoms.length) {
+      const custom = makeCustomStructure(o);
+      if (custom) return custom;
+    }
+    id = o.id || o.structure || o.name;
+  }
 
   if (id && String(id).toLowerCase() !== 'unknown') {
     const exact = STRUCTURES.find(x => String(id).toLowerCase() === x.id);
