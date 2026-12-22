@@ -239,6 +239,7 @@ select:focus-visible {
   transition: transform 130ms ease-out, background 160ms ease, border-color 160ms ease;
 }
 .btn:active { transform: scale(0.97); background: #eef2f7; }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn.primary:active { background: var(--primary-dark); }
 .btn.danger { color: var(--danger); border-color: #fecaca; background: #fff5f5; }
@@ -405,6 +406,22 @@ select:focus-visible {
   border-radius: 10px;
   padding: 8px 10px;
 }
+.ai-test-result {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  white-space: pre-line;
+  color: var(--muted);
+}
+.ai-test-result:not(:empty) {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.ai-test-result.ok { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+.ai-test-result.warn { color: #b45309; background: #fffbeb; border-color: #fde68a; }
+.ai-test-result.err { color: var(--danger); background: #fff5f5; border-color: #fecaca; }
 
 /* ---------- 相机弹窗 ---------- */
 .modal {
@@ -756,12 +773,16 @@ body.pixel-theme .style-chip,
 body.pixel-theme .btn:not(.primary):not(.danger),
 body.pixel-theme .field input,
 body.pixel-theme .field select,
-body.pixel-theme #ai-result {
+body.pixel-theme #ai-result,
+body.pixel-theme .ai-test-result:not(:empty) {
   background: #1e1e2b;
   color: #f1f1f6;
   border-color: #34344a;
   border-radius: 0;
 }
+body.pixel-theme .ai-test-result.ok { color: #86efac; }
+body.pixel-theme .ai-test-result.warn { color: #fcd34d; }
+body.pixel-theme .ai-test-result.err { color: #ff8fa3; }
 body.pixel-theme .lib-card.active,
 body.pixel-theme .style-chip.active,
 body.pixel-theme .btn.active {
