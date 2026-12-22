@@ -1419,7 +1419,7 @@ function submitImage(dataUrl) {
       openLibrary();
     }
   }).catch(err => {
-    ai.textContent = '识别失败：' + (err && err.message ? err.message : err) + '。请在结构库手动选择。';
+    ai.textContent = '识别失败：' + (err && err.message ? err.message : err) + '。请检查 API Key、模型和网络后重试；也可以刷新页面（Ctrl+F5 或清除缓存）确保使用最新版本，或在结构库手动选择。';
     openLibrary();
   });
 }
@@ -1428,6 +1428,7 @@ function submitImage(dataUrl) {
 function buildRecognitionPrompt() {
   const list = STRUCTURES.map(s => '- ' + s.id + '：' + s.name + '（' + s.formula + '）' + s.desc).join('\n');
   return '你是高中化学晶体结构识别助手。请根据图片中的元素符号、原子颜色/大小以及它们在晶胞中的位置（顶点、棱心、面心、体心、内部等），判断这张图片展示的晶胞。\n' +
+    '如果图片右侧或旁边有图例，请先逐一读取图例中的元素符号（例如 K、Ca、F）以及它们对应的颜色/填充，再结合位置判断。\n' +
     '一、优先匹配下列结构库条目：\n' + list + '\n' +
     '如果图片中的元素与某个条目完全一致，优先返回该条目 id；如果元素不同但原子排布方式与某条目相同（属于同一种结构类型），也请返回该结构类型对应的 id。\n' +
     '二、如果结构库中没有合适条目，请返回自定义晶胞 JSON：\n' +
