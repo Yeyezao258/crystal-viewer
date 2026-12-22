@@ -1586,11 +1586,11 @@ async function recognize(dataUrl) {
   return matchStructure(text);
 }
 
-async function fetchWithRetry(url, options, attempts = 2) {
+async function fetchWithRetry(url, options, attempts = 2, timeoutMs = 120000) {
   let lastErr = null;
   for (let i = 0; i < attempts; i++) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 120000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
     } catch (e) {
@@ -1646,6 +1646,109 @@ async function callOpenAI(base, key, model, dataUrl, prompt) {
   }
   const j = await r.json();
   return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+}
+
+/* ---------- AI 接口连通性自检 ---------- */
+function makeTinyTestImage() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 8;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#cccccc';
+  ctx.fillRect(0, 0, 8, 8);
+  return cv.toDataURL('image/jpeg', 0.6);
+}
+
+function aiTestRequest(withImage) {
+  const provider = aiProviderEl.value;
+  const key = aiKeyEl.value.trim();
+  const model = aiModelEl.value.trim();
+  const base = aiBaseEl.value.trim();
+  const prompt = '请只回复 OK 两个字母，不要输出其他内容。';
+  const tiny = withImage ? makeTinyTestImage() : null;
+  if (provider === 'gemini') {
+    const m = model || 'gemini-2.0-flash';
+    const parts = [{ text: prompt }];
+    if (tiny) parts.push({ inlineData: { mimeType: 'image/jpeg', data: tiny.split(',')[1] } });
+    return {
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(key),
+      options: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }] }) },
+    };
+  }
+  const content = [{ type: 'text', text: prompt }];
+  if (tiny) content.push({ type: 'image_url', image_url: { url: tiny } });
+  const root = provider === 'deepseek' ? 'https://api.deepseek.com' : (base || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const m = provider === 'deepseek' ? (model || 'deepseek-flash') : (model || 'gpt-4o-mini');
+  return {
+    url: root + '/chat/completions',
+    options: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ model: m, messages: [{ role: 'user', content }] }),
+    },
+  };
+}
+
+async function aiTestOnce(withImage) {
+  const req = aiTestRequest(withImage);
+  const r = await fetchWithRetry(req.url, req.options, 1, 20000);
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const ej = await r.json();
+      if (ej && ej.error && ej.error.message) detail = '：' + String(ej.error.message).slice(0, 140);
+    } catch (e) {}
+    throw new Error('HTTP ' + r.status + detail);
+  }
+  return true;
+}
+
+function describeAiError(err) {
+  const msg = err && err.message ? String(err.message) : String(err || '未知错误');
+  if (err && err.name === 'AbortError') return '请求超时（20 秒无响应），网络不稳或接口被拦，请换系统浏览器/切换网络后重试。';
+  if (/Failed to fetch|NetworkError|Load failed|network|fetch/i.test(msg)) {
+    return '连不上接口（浏览器报 Failed to fetch）：多半是当前网络拦截、DNS 异常，或在微信/QQ 内置浏览器中打开。请用系统 Safari/Chrome/Edge，切换 Wi-Fi 与移动流量后重试。';
+  }
+  if (/API key not valid|api_key_invalid|Invalid API Key/i.test(msg)) return '接口已连通，但 API Key 无效，请重新粘贴 Key。';
+  if (/401|403|Authentication|Unauthorized/i.test(msg)) return '接口已连通，但 Key 无效或无权限，请检查 API Key 是否填对、是否过期。';
+  if (/404|Not Found|does not exist/i.test(msg)) return '接口已连通，但接口地址或模型名不存在，请检查接口地址与模型名。';
+  if (/429|rate limit|quota|insufficient/i.test(msg)) return '接口已连通，但触发限流或余额不足，请稍后重试或更换 Key。';
+  if (/400|Bad Request|Unsupported|does not support|invalid.*model/i.test(msg)) return '接口已连通，但请求或模型不被接受：请确认模型名正确，且该模型支持图片输入（如 deepseek-flash / gemini-2.0-flash / gpt-4o-mini）。';
+  return '接口返回异常：' + msg.slice(0, 160);
+}
+
+async function testAiConnection() {
+  const btn = $('btn-ai-test');
+  const out = $('ai-test-result');
+  const key = aiKeyEl.value.trim();
+  if (!key) {
+    out.className = 'ai-test-result err';
+    out.textContent = '请先填写 API Key 再测试。';
+    return;
+  }
+  saveSettings();
+  btn.disabled = true;
+  out.className = 'ai-test-result';
+  out.textContent = '① 正在测试文字请求…';
+  try {
+    await aiTestOnce(false);
+  } catch (err) {
+    out.className = 'ai-test-result err';
+    out.textContent = '① 文字请求失败：' + describeAiError(err);
+    btn.disabled = false;
+    return;
+  }
+  out.className = 'ai-test-result ok';
+  out.textContent = '① 文字请求成功（网络、Key、模型均可用）\n② 正在测试图片请求…';
+  try {
+    await aiTestOnce(true);
+    out.className = 'ai-test-result ok';
+    out.textContent = '✅ 自检通过：接口连通、Key 与模型可用，且支持图片输入。现在可以正常拍照识别。';
+  } catch (err) {
+    out.className = 'ai-test-result warn';
+    out.textContent = '① 文字请求成功，但 ② 图片请求失败：' + describeAiError(err) + ' 请换用支持视觉的模型（如 deepseek-flash / gemini-2.0-flash / gpt-4o-mini）。';
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function matchStructure(text) {
@@ -1936,6 +2039,7 @@ function bindUI() {
 
   aiProviderEl.addEventListener('change', () => { updateAiFields(); saveSettings(); });
   [aiKeyEl, aiModelEl, aiBaseEl].forEach(el => el.addEventListener('change', saveSettings));
+  $('btn-ai-test').addEventListener('click', testAiConnection);
 
   bindSheetDrag();
 
