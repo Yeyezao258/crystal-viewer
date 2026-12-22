@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#2563eb">
   <title>晶胞 3D 建模 · 高中化学教学工具</title>
-  <link rel="stylesheet" href="style.css?v=20261222b">
+  <link rel="stylesheet" href="style.css?v=20261222c">
 </head>
 <body>
   <div id="app">
@@ -88,7 +88,11 @@
             <span>接口地址</span>
             <input id="ai-base" type="text" placeholder="https://api.openai.com/v1" autocomplete="off">
           </label>
-          <p class="hint">元素库内置全部 118 种元素；结构库之外的晶胞可由 AI 按分数坐标自动搭建。不填 Key 也可用：拍照后手动在结构库选择对应结构。</p>
+          <div class="btn-row">
+            <button type="button" id="btn-ai-test" class="btn">🔌 测试接口</button>
+          </div>
+          <div id="ai-test-result" class="ai-test-result" role="status" aria-live="polite"></div>
+          <p class="hint">元素库内置全部 118 种元素；结构库之外的晶胞可由 AI 按分数坐标自动搭建。不填 Key 也可用：拍照后手动在结构库选择对应结构。若识别报「Failed to fetch」，可先点「测试接口」判断是网络、Key 还是模型问题。</p>
         </section>
 
         <section class="panel-section" id="sec-library">
@@ -180,6 +184,6 @@
 
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
-  <script src="app.js?v=20261222b"></script>
+  <script src="app.js?v=20261222c"></script>
 </body>
 </html>
