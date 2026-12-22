@@ -1366,11 +1366,13 @@ function capturePhoto() {
   if (capturing) return;
   if (!cameraVideo.videoWidth) { toast('相机尚未就绪，请稍候'); return; }
   capturing = true;
+  const vw = cameraVideo.videoWidth, vh = cameraVideo.videoHeight;
+  const sc = Math.min(1, 1280 / Math.max(vw, vh));
   const cv = document.createElement('canvas');
-  cv.width = cameraVideo.videoWidth;
-  cv.height = cameraVideo.videoHeight;
+  cv.width = Math.max(1, Math.round(vw * sc));
+  cv.height = Math.max(1, Math.round(vh * sc));
   cv.getContext('2d').drawImage(cameraVideo, 0, 0, cv.width, cv.height);
-  const dataUrl = cv.toDataURL('image/jpeg', 0.85);
+  const dataUrl = cv.toDataURL('image/jpeg', 0.82);
   haptic(12);
   const flash = $('camera-flash');
   if (flash && !prefersReducedMotion.matches) {
@@ -1389,10 +1391,40 @@ function capturePhoto() {
 function onFileChosen() {
   const f = fileInput.files[0];
   if (!f) return;
-  const reader = new FileReader();
-  reader.onload = () => submitImage(reader.result);
-  reader.readAsDataURL(f);
   fileInput.value = '';
+  if (f.size > 40 * 1024 * 1024) { toast('图片过大，请先截图或压缩后再上传'); return; }
+  readImageCompressed(f).then(submitImage).catch(err => {
+    toast('读取图片失败：' + (err && err.message ? err.message : err));
+  });
+}
+
+function readImageCompressed(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('无法读取文件'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX = 1280;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const sc = Math.min(1, MAX / Math.max(w, h));
+        w = Math.max(1, Math.round(w * sc));
+        h = Math.max(1, Math.round(h * sc));
+        const cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(cv.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => reject(new Error('浏览器无法读取该图片格式，请改用 JPG/PNG 或截图上传'));
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function submitImage(dataUrl) {
@@ -1419,7 +1451,12 @@ function submitImage(dataUrl) {
       openLibrary();
     }
   }).catch(err => {
-    ai.textContent = '识别失败：' + (err && err.message ? err.message : err) + '。请检查 API Key、模型和网络后重试；也可以刷新页面（Ctrl+F5 或清除缓存）确保使用最新版本，或在结构库手动选择。';
+    const rawMsg = err && err.message ? err.message : String(err || '未知错误');
+    const isNet = /Failed to fetch|NetworkError|Load failed|network|fetch|超时/i.test(rawMsg);
+    const extra = isNet
+      ? '无法连接 AI 接口：请用系统浏览器（Safari / Chrome / Edge）打开本页，切换 Wi-Fi 或移动网络后重试。'
+      : '请检查 API Key、模型名和接口地址，或刷新页面确保使用最新版本。';
+    ai.textContent = '识别失败：' + rawMsg + '。' + extra + '也可直接在结构库手动选择对应结构。';
     openLibrary();
   });
 }
@@ -1549,6 +1586,24 @@ async function recognize(dataUrl) {
   return matchStructure(text);
 }
 
+async function fetchWithRetry(url, options, attempts = 2) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 120000);
+    try {
+      return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+    } catch (e) {
+      lastErr = e;
+      if (e && e.name === 'AbortError') throw new Error('请求超时，请检查网络后重试');
+      if (i < attempts - 1) await new Promise(r => setTimeout(r, 700));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+
 async function callGemini(key, model, dataUrl, prompt) {
   const m = model || 'gemini-2.0-flash';
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(key);
@@ -1558,7 +1613,7 @@ async function callGemini(key, model, dataUrl, prompt) {
       { text: prompt },
     ] }],
   };
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetchWithRetry(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error('Gemini 返回 ' + r.status + '（请检查 Key 或模型名）');
   const j = await r.json();
   const c = j.candidates && j.candidates[0] && j.candidates[0].content;
@@ -1576,7 +1631,7 @@ async function callOpenAI(base, key, model, dataUrl, prompt) {
       { type: 'image_url', image_url: { url: dataUrl } },
     ] }],
   };
-  const r = await fetch(root + '/chat/completions', {
+  const r = await fetchWithRetry(root + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
     body: JSON.stringify(body),
