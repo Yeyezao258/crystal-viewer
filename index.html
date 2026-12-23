@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#2563eb">
   <title>晶胞 3D 建模 · 高中化学教学工具</title>
-  <link rel="stylesheet" href="style.css?v=20261222f">
+  <link rel="stylesheet" href="style.css?v=20261223a">
 </head>
 <body>
   <div id="app">
@@ -16,6 +16,7 @@
         <span class="subtitle">拍照识别 · 高中化学教学工具</span>
       </div>
       <div class="spacer"></div>
+      <button id="btn-top-prop" class="top-editor-btn top-prop-btn" aria-label="查看晶胞性质与动画演示">📖 性质</button>
       <button id="btn-top-editor" class="top-editor-btn" aria-label="打开自定义建模">🛠 建模</button>
       <button id="btn-account" class="top-account-btn" aria-label="账号与个人仓库">👤 登录/注册</button>
     </header>
@@ -101,8 +102,10 @@
         </section>
 
         <section class="panel-section" id="sec-library">
-          <h2>② 结构库</h2>
+          <h2>② 结构库 <span class="optional">（29 种课本晶胞）</span></h2>
+          <div id="library-filter" class="lib-filter"></div>
           <div id="library" class="grid"></div>
+          <p class="hint">点卡片载入 3D 模型；点卡片右下角「📖 性质」查看熔点、沸点与特殊性质，并可进入互动演示工具台动手做动画。</p>
         </section>
 
         <section class="panel-section" id="sec-display">
@@ -297,6 +300,55 @@
     </div>
   </div>
 
+  <!-- 晶胞性质手册 -->
+  <div id="prop-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="晶胞性质手册">
+    <div class="modal-box prop-box">
+      <div class="modal-head">
+        <span>📖 晶胞性质手册</span>
+        <button id="prop-close" class="icon-btn" aria-label="关闭性质手册">✕</button>
+      </div>
+      <div class="prop-scroll">
+        <div class="prop-hero">
+          <div>
+            <div class="prop-hero-name" id="prop-name"></div>
+            <div class="prop-hero-sub" id="prop-sub"></div>
+          </div>
+          <button id="prop-load" class="btn primary">🧊 载入此晶胞</button>
+        </div>
+        <div class="prop-type-row" id="prop-type-row"></div>
+        <p class="prop-summary" id="prop-summary"></p>
+        <div class="prop-block-title">基本性质</div>
+        <div class="prop-grid" id="prop-grid"></div>
+        <div class="prop-block-title">特殊结构与性质 <span class="optional">（点击条目进入互动演示工具台）</span></div>
+        <div class="prop-features" id="prop-features"></div>
+        <p class="prop-foot-hint">数据参考人教版（2019）选择性必修 2《物质结构与性质》第三章及常用物性数据，均为常压近似值；标注「升华 / 分解」者常压下不经液态。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 性质互动演示工具台 -->
+  <div id="lab-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="性质互动演示工具台">
+    <div class="modal-box lab-box">
+      <div class="modal-head">
+        <span>🧪 性质演示工具台</span>
+        <div class="lab-head-btns">
+          <button id="lab-back" class="btn small">← 返回性质</button>
+          <button id="lab-close" class="icon-btn" aria-label="关闭演示工具台">✕</button>
+        </div>
+      </div>
+      <div class="lab-subtitle" id="lab-subtitle"></div>
+      <div class="lab-stage">
+        <canvas id="lab-canvas"></canvas>
+        <div class="lab-badge" id="lab-badge"></div>
+      </div>
+      <div class="lab-controls" id="lab-controls"></div>
+      <div class="lab-bottom">
+        <div class="lab-explain" id="lab-explain"></div>
+        <div class="lab-demos" id="lab-demos"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- 相机弹窗 -->
   <div id="camera-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="拍摄晶胞图片">
     <div class="modal-box">
@@ -322,6 +374,8 @@
 
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
-  <script src="app.js?v=20261222f"></script>
+  <script src="props.js?v=20261223a"></script>
+  <script src="app.js?v=20261223a"></script>
+  <script src="lab.js?v=20261223a"></script>
 </body>
 </html>
