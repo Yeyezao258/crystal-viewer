@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#2563eb">
   <title>晶胞 3D 建模 · 高中化学教学工具</title>
-  <link rel="stylesheet" href="style.css?v=20261222c">
+  <link rel="stylesheet" href="style.css?v=20261222d">
 </head>
 <body>
   <div id="app">
@@ -59,7 +59,10 @@
             <button id="btn-camera" class="btn primary">📷 拍照识别</button>
             <button id="btn-upload" class="btn">🖼 上传图片</button>
           </div>
-          <p class="hint">拍照或上传晶胞图片后，AI 会自动识别并搭建模型；也可直接在下方「结构库」选择。</p>
+          <div class="btn-row">
+            <button id="btn-editor" class="btn active">🛠 自定义建模</button>
+          </div>
+          <p class="hint">拍照或上传晶胞图片后，AI 会自动识别并搭建模型；识别后可继续在「自定义建模」里修改元素与位置。也可直接从空白/简单框架开始自己搭，或在下方「结构库」选择。</p>
           <div id="photo-result" class="hidden">
             <img id="photo-thumb" alt="已提交的图片">
             <div id="ai-result" class="hidden"></div>
@@ -159,6 +162,88 @@
     </div>
   </div>
 
+  <!-- 自定义建模编辑器（浮层，保留 3D 画布可点击） -->
+  <div id="editor-panel" class="editor-panel hidden" role="dialog" aria-label="自定义晶胞建模">
+    <div class="editor-head">
+      <div>
+        <b>🛠 自定义建模</b>
+        <span id="editor-status" class="editor-status"></span>
+      </div>
+      <button id="editor-close" class="icon-btn" aria-label="关闭自定义建模">✕</button>
+    </div>
+    <div class="editor-body">
+      <section class="editor-block">
+        <div class="editor-block-title">起始框架</div>
+        <div class="editor-row">
+          <select id="editor-template" aria-label="选择起始框架">
+            <option value="empty">空白晶胞（只有框线）</option>
+            <option value="sc" selected>简单立方（8 顶点）</option>
+            <option value="bcc">体心立方（顶点 + 体心）</option>
+            <option value="fcc">面心立方（顶点 + 面心）</option>
+            <option value="current">以当前模型为起点</option>
+          </select>
+          <button id="editor-apply-template" class="btn">载入</button>
+        </div>
+        <label class="field editor-name-field">
+          <span>模型名称</span>
+          <input id="editor-name" type="text" placeholder="我的晶胞" autocomplete="off">
+        </label>
+        <label class="editor-auto"><input type="checkbox" id="editor-auto-open" checked> 拍照/上传识别后自动打开本编辑器</label>
+      </section>
+
+      <section class="editor-block">
+        <div class="editor-block-title">嵌入新原子</div>
+        <div class="editor-row">
+          <select id="editor-add-el" aria-label="新原子元素"></select>
+          <select id="editor-add-site" aria-label="快捷位置">
+            <option value="custom">自定义坐标</option>
+            <option value="corner">顶点 (0,0,0)</option>
+            <option value="edge">棱心 (½,0,0)</option>
+            <option value="face">面心 (½,½,0)</option>
+            <option value="center">体心 (½,½,½)</option>
+            <option value="tetra">四面体空隙 (¼,¼,¼)</option>
+            <option value="octa">八面体空隙 (½,0,0)</option>
+          </select>
+        </div>
+        <div class="editor-coord-row" id="editor-add-coords">
+          <label>x<input id="editor-add-x" type="number" step="0.05" min="0" max="1" value="0.5"></label>
+          <label>y<input id="editor-add-y" type="number" step="0.05" min="0" max="1" value="0.5"></label>
+          <label>z<input id="editor-add-z" type="number" step="0.05" min="0" max="1" value="0.5"></label>
+        </div>
+        <div class="btn-row">
+          <button id="editor-add-atom" class="btn primary">＋ 添加原子</button>
+          <button id="editor-pick-mode" class="btn">🎯 点画布添加</button>
+        </div>
+        <p class="hint" id="editor-pick-hint">开启「点画布添加」后，点击 3D 晶胞表面即可在该位置嵌入原子；点击已有原子则选中它。</p>
+      </section>
+
+      <section class="editor-block">
+        <div class="editor-block-title">原子列表 <span id="editor-count" class="editor-count"></span></div>
+        <div class="editor-list-head">
+          <span>#</span><span>元素</span><span>x</span><span>y</span><span>z</span><span></span>
+        </div>
+        <div id="editor-atom-list" class="editor-atom-list"></div>
+        <p class="hint">坐标为 0~1 的分数坐标；改动会实时更新 3D 模型。点 3D 中的原子可在列表中高亮定位。</p>
+      </section>
+
+      <section class="editor-block">
+        <div class="editor-block-title">我的模型（保存在本设备）</div>
+        <div class="editor-row">
+          <select id="editor-saved-list" aria-label="已保存的自定义模型"></select>
+          <button id="editor-load" class="btn">载入</button>
+        </div>
+        <div class="btn-row">
+          <button id="editor-save" class="btn">💾 保存当前模型</button>
+          <button id="editor-delete" class="btn danger">删除选中</button>
+        </div>
+      </section>
+    </div>
+    <div class="editor-foot">
+      <button id="editor-cancel" class="btn">还原并关闭</button>
+      <button id="editor-apply" class="btn primary">✅ 完成建模</button>
+    </div>
+  </div>
+
   <!-- 相机弹窗 -->
   <div id="camera-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="拍摄晶胞图片">
     <div class="modal-box">
@@ -184,6 +269,6 @@
 
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
-  <script src="app.js?v=20261222c"></script>
+  <script src="app.js?v=20261222d"></script>
 </body>
 </html>
