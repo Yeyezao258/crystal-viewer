@@ -79,6 +79,25 @@ select:focus-visible {
   letter-spacing: 0.005em;
 }
 #topbar .spacer { flex: 1; }
+.top-editor-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.22);
+  transition: transform 130ms ease-out, background 160ms ease;
+  white-space: nowrap;
+}
+.top-editor-btn:active { transform: scale(0.96); background: var(--primary-dark); }
 
 .icon-btn {
   display: none;
@@ -748,6 +767,7 @@ select:focus-visible {
 
 @media (max-width: 840px) {
   .icon-btn { display: inline-flex; }
+  .top-editor-btn { min-height: 34px; padding: 0 9px; font-size: 0.75rem; }
 
   #panel {
     position: fixed;
@@ -864,6 +884,15 @@ body.pixel-theme #topbar h1 {
 }
 body.pixel-theme #topbar .subtitle { color: #ff8fa3; }
 body.pixel-theme .icon-btn { background: rgba(255, 255, 255, 0.12); color: #fff; border-radius: 0; }
+body.pixel-theme .top-editor-btn {
+  background: #ff4d6d;
+  color: #15151f;
+  border: 2px solid #15151f;
+  border-radius: 0;
+  box-shadow: 3px 3px 0 #15151f;
+  font-family: "Courier New", "Microsoft YaHei", monospace;
+  letter-spacing: 0.04em;
+}
 body.pixel-theme #hud-top {
   background: #15151f;
   border: 2px solid #ff4d6d;
