@@ -2223,6 +2223,7 @@ function deleteEditorModel() {
 
 function bindEditorEvents() {
   $('btn-editor').addEventListener('click', () => { haptic(6); openEditor(false); });
+  $('btn-top-editor').addEventListener('click', () => { haptic(6); openEditor(false); });
   $('editor-close').addEventListener('click', () => closeEditor(false));
   $('editor-cancel').addEventListener('click', () => closeEditor(true));
   $('editor-apply').addEventListener('click', () => {
