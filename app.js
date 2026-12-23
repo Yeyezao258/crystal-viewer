@@ -137,9 +137,12 @@ const STRUCTURES = [
   { id: 'co2', name: '干冰（CO₂）', formula: 'CO₂', category: '分子晶体', desc: 'CO₂ 线性分子面心立方排列', frame: 'cubic', scale: 4/562, build: buildCO2 },
   { id: 'perovskite', name: '钙钛矿（CaTiO₃）', formula: 'CaTiO₃', category: '离子晶体', desc: 'Ca²⁺ 顶点，Ti⁴⁺ 体心，O²⁻ 面心', frame: 'cubic', scale: 4/384, build() { return atomsFrom('Ca', CORNERS).concat(atomsFrom('Ti', [[0.5,0.5,0.5]])).concat(atomsFrom('O', FACES)); } },
   { id: 'kcaf3', name: '钾钙氟（KCaF₃，钙钛矿型）', formula: 'KCaF₃', category: '离子晶体', desc: 'K⁺ 顶点，Ca²⁺ 体心，F⁻ 面心', frame: 'cubic', scale: 4/440, build() { return atomsFrom('K', CORNERS).concat(atomsFrom('Ca', [[0.5,0.5,0.5]])).concat(atomsFrom('F', FACES)); } },
-  { id: 'graphite', name: '石墨', formula: 'C', category: '共价晶体', desc: '层状六方结构，层内共价键', frame: 'hex', scale: 2.0/246, build: buildGraphite },
+  { id: 'graphite', name: '石墨', formula: 'C', category: '混合型晶体', desc: '层状六方结构，层内共价键、层间范德华力', frame: 'hex', scale: 2.0/246, build: buildGraphite },
   { id: 'hcp', name: '六方最密堆积', formula: 'HCP', category: '金属晶体', desc: 'AB 两层最密堆积，配位数 12', frame: 'hex', scale: 1.6/250, build: buildHCP },
 ];
+if (window.CrystalProps && Array.isArray(window.CrystalProps.extraStructures)) {
+  STRUCTURES.push(...window.CrystalProps.extraStructures);
+}
 
 /* ---------- 状态 ---------- */
 let scene, camera, renderer, controls;
@@ -1966,13 +1969,34 @@ function initSheet() {
   applySheetProgress(mobileQuery.matches && panelEl.classList.contains('open') ? 1 : 0);
 }
 
+let libraryFilter = '全部';
+const LIBRARY_CATS = ['全部', '共价晶体', '离子晶体', '分子晶体', '金属晶体', '混合型晶体'];
+
 function buildLibrary() {
-  libraryEl.innerHTML = STRUCTURES.map(s =>
-    '<button class="lib-card" data-id="' + s.id + '">' +
-      '<div class="lib-name">' + s.name + '</div>' +
-      '<div class="lib-formula">' + s.formula + '</div>' +
-      '<div class="lib-cat">' + s.category + '</div>' +
-    '</button>'
+  const filterEl = $('library-filter');
+  if (filterEl && !filterEl.dataset.ready) {
+    filterEl.innerHTML = LIBRARY_CATS.map(c =>
+      '<button type="button" data-cat="' + c + '" class="' + (c === libraryFilter ? 'active' : '') + '">' + c + '</button>'
+    ).join('');
+    filterEl.addEventListener('click', e => {
+      const b = e.target.closest('button[data-cat]');
+      if (!b) return;
+      libraryFilter = b.dataset.cat;
+      filterEl.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      buildLibrary();
+    });
+    filterEl.dataset.ready = '1';
+  }
+  const list = STRUCTURES.filter(s => libraryFilter === '全部' || s.category === libraryFilter);
+  libraryEl.innerHTML = list.map(s =>
+    '<div class="lib-card-wrap">' +
+      '<button class="lib-card" data-id="' + s.id + '">' +
+        '<div class="lib-name">' + s.name + '</div>' +
+        '<div class="lib-formula">' + s.formula + '</div>' +
+        '<div class="lib-cat">' + s.category + '</div>' +
+      '</button>' +
+      '<button type="button" class="lib-prop-btn" data-prop="' + s.id + '" title="查看性质与动画演示">📖 性质</button>' +
+    '</div>'
   ).join('');
 }
 
@@ -2618,7 +2642,9 @@ function bindUI() {
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (!$('vault-modal').classList.contains('hidden')) closeVault();
+      if (!$('lab-modal').classList.contains('hidden') && window.CrystalLab) window.CrystalLab.closeLab();
+      else if (!$('prop-modal').classList.contains('hidden') && window.CrystalLab) window.CrystalLab.closePropertyModal();
+      else if (!$('vault-modal').classList.contains('hidden')) closeVault();
       else if (!$('account-modal').classList.contains('hidden')) closeAccountModal();
       else if (editorOpen) closeEditor(false);
       else if (coordState) cancelCoordEditing();
@@ -2630,6 +2656,14 @@ function bindUI() {
     }
   });
 }
+
+window.CrystalApp = {
+  STRUCTURES,
+  loadStructure,
+  highlightLibraryCard,
+  getCurrentStruct: () => currentStruct,
+  toast,
+};
 
 /* ---------- 启动 ---------- */
 function init() {
