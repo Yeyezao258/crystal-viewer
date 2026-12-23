@@ -174,6 +174,12 @@ let hoverRing = null;
 let usePixelation = false;
 let pixelRT = null, pixelScene = null, pixelCam = null;
 let cameraAnim = null;
+let editorOpen = false;
+let editorAtoms = [];      // [{ el, frac: [x,y,z] }]
+let editorSelectedIdx = -1;
+let editorPickMode = false;
+let editorAutoOpen = true;
+let editorSnapshot = null; // 打开编辑器前的结构，用于「还原并关闭」
 
 /* ---------- 视觉风格 ---------- */
 const PIXEL_SCALE = 4;
@@ -676,7 +682,7 @@ function buildFrame(struct, atoms) {
   frameGroup.visible = showFrame;
 }
 
-function loadStructure(struct) {
+function loadStructure(struct, keepCamera) {
   currentStruct = struct;
   cancelCoordEditing();
   clearCoordSystem();
@@ -721,7 +727,7 @@ function loadStructure(struct) {
   labelGroup.visible = showLabels;
 
   updateHUD();
-  fitCamera(atoms);
+  if (!keepCamera) fitCamera(atoms);
 }
 
 function stopCameraAnim() {
@@ -1281,6 +1287,19 @@ function bindPointer() {
   canvas.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
   canvas.addEventListener('pointermove', e => {
     const hit = pick(e);
+    if (editorOpen) {
+      if (hit) {
+        setHover(hit.object);
+        canvas.style.cursor = 'pointer';
+        showTooltip(e.clientX, e.clientY, '点击编辑 ' + (ELEMENTS[hit.object.userData.el] || ELEMENTS.M).name);
+      } else {
+        setHover(null);
+        canvas.style.cursor = editorPickMode ? 'crosshair' : 'grab';
+        if (editorPickMode) showTooltip(e.clientX, e.clientY, '点击此处嵌入原子');
+        else hideTooltip();
+      }
+      return;
+    }
     if (hit) {
       setHover(hit.object);
       canvas.style.cursor = 'pointer';
@@ -1293,6 +1312,13 @@ function bindPointer() {
   });
   canvas.addEventListener('click', e => {
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // 拖动不算点击
+    if (editorOpen) {
+      const hit = pick(e);
+      if (hit) { editorSelectAtom(hit.object.userData.idx); hideTooltip(); }
+      else if (editorPickMode) { editorAddAtomAt(editorPointFromEvent(e)); hideTooltip(); }
+      else { editorSelectAtom(-1); }
+      return;
+    }
     if (coordState) {
       const hit = pick(e);
       if (hit) { onAtomPicked(hit.object); hideTooltip(); }
@@ -1442,10 +1468,11 @@ function submitImage(dataUrl) {
   ai.textContent = '正在识别…';
   recognize(dataUrl).then(s => {
     if (s) {
-      ai.textContent = '识别结果：' + s.name + (s.formula ? '（' + s.formula + '）' : '');
+      ai.textContent = '识别结果：' + s.name + (s.formula ? '（' + s.formula + '）' : '') + '；已打开「自定义建模」，可继续修改元素与原子位置。';
       loadStructure(s);
       highlightLibraryCard(s.id);
       toast('已自动搭建：' + s.name);
+      if (editorAutoOpen) openEditor(true);
     } else {
       ai.textContent = '未能识别，请在结构库手动选择。';
       openLibrary();
@@ -1953,11 +1980,306 @@ function highlightLibraryCard(id) {
   libraryEl.querySelectorAll('.lib-card').forEach(c => c.classList.toggle('active', c.dataset.id === id));
 }
 
+/* ---------- 自定义建模编辑器 ---------- */
+const CUSTOM_MODELS_KEY = 'cellCustomModels';
+const editorHitBox = new THREE.Mesh(new THREE.BoxGeometry(L, L, L), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+const SITE_PRESETS = {
+  corner: [0, 0, 0],
+  edge: [0.5, 0, 0],
+  face: [0.5, 0.5, 0],
+  center: [0.5, 0.5, 0.5],
+  tetra: [0.25, 0.25, 0.25],
+  octa: [0.5, 0, 0],
+};
+
+function clampFrac(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000 : 0;
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function elementOptionsHtml(selected) {
+  const list = ELEMENT_DATA.map(([sym, zh]) => [sym, sym + ' ' + zh]);
+  if (selected && !ELEMENT_DATA.some(x => x[0] === selected)) list.unshift([selected, selected]);
+  return list.map(([sym, label]) => '<option value="' + sym + '"' + (sym === selected ? ' selected' : '') + '>' + label + '</option>').join('');
+}
+
+function getSavedModels() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(CUSTOM_MODELS_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+
+function setSavedModels(arr) {
+  try { localStorage.setItem(CUSTOM_MODELS_KEY, JSON.stringify(arr)); }
+  catch (e) { toast('本地存储空间不足，保存失败'); }
+}
+
+function renderSavedModels() {
+  const sel = $('editor-saved-list');
+  const arr = getSavedModels();
+  sel.innerHTML = arr.length
+    ? arr.map((m, i) => '<option value="' + i + '">' + escapeHtml(m.name) + '（' + (m.atoms ? m.atoms.length : 0) + ' 原子）</option>').join('')
+    : '<option value="">（暂无保存的模型）</option>';
+}
+
+function initEditorUi() {
+  $('editor-add-el').innerHTML = elementOptionsHtml('Na');
+  $('editor-auto-open').checked = editorAutoOpen;
+  renderSavedModels();
+}
+
+function templateAtoms(kind) {
+  if (kind === 'empty') return [];
+  if (kind === 'current') {
+    return (currentAtoms || []).map(a => ({ el: a.el, frac: a.frac.map(v => clampFrac(((v % 1) + 1) % 1)) }));
+  }
+  let list = CORNERS;
+  if (kind === 'bcc') list = CORNERS.concat([[0.5, 0.5, 0.5]]);
+  else if (kind === 'fcc') list = CORNERS.concat(FACES);
+  return atomsFrom('M', list).map(a => ({ el: a.el, frac: a.frac.slice() }));
+}
+
+function buildEditorStruct() {
+  const spec = editorAtoms.map(a => ({ el: a.el, frac: a.frac.slice() }));
+  const counts = {};
+  spec.forEach(a => { counts[a.el] = (counts[a.el] || 0) + 1; });
+  const formula = Object.keys(counts).map(el => el + (counts[el] > 1 ? counts[el] : '')).join('');
+  const name = $('editor-name').value.trim() || '自定义晶胞';
+  return {
+    id: 'custom-editor',
+    name,
+    formula: formula || '—',
+    category: '自定义建模',
+    desc: spec.length + ' 个原子 · 可自由修改',
+    frame: 'cubic',
+    scale: 4 / 400,
+    atomsSpec: spec,
+    build() { return spec.map(a => ({ el: a.el, frac: a.frac.slice(), pos: cubic(a.frac) })); },
+  };
+}
+
+function editorApplyPreview() {
+  loadStructure(buildEditorStruct(), true);
+  $('editor-count').textContent = '（' + editorAtoms.length + ' 个）';
+}
+
+function renderEditorList() {
+  const box = $('editor-atom-list');
+  if (!editorAtoms.length) {
+    box.innerHTML = '<p class="hint">还没有原子。可在上方添加，或开启「点画布添加」直接在 3D 中嵌入。</p>';
+    $('editor-count').textContent = '（0 个）';
+    return;
+  }
+  box.innerHTML = editorAtoms.map((a, i) =>
+    '<div class="editor-atom-row' + (i === editorSelectedIdx ? ' active' : '') + '" data-idx="' + i + '">' +
+      '<span class="editor-atom-idx">' + (i + 1) + '</span>' +
+      '<select class="editor-atom-el" aria-label="第' + (i + 1) + '个原子的元素">' + elementOptionsHtml(a.el) + '</select>' +
+      '<input class="editor-atom-x" type="number" step="0.05" min="0" max="1" value="' + a.frac[0] + '" aria-label="x">' +
+      '<input class="editor-atom-y" type="number" step="0.05" min="0" max="1" value="' + a.frac[1] + '" aria-label="y">' +
+      '<input class="editor-atom-z" type="number" step="0.05" min="0" max="1" value="' + a.frac[2] + '" aria-label="z">' +
+      '<button class="editor-atom-del" type="button" aria-label="删除第' + (i + 1) + '个原子">✕</button>' +
+    '</div>'
+  ).join('');
+  $('editor-count').textContent = '（' + editorAtoms.length + ' 个）';
+}
+
+function editorSelectAtom(idx) {
+  editorSelectedIdx = idx;
+  $('editor-atom-list').querySelectorAll('.editor-atom-row').forEach((r, i) => r.classList.toggle('active', i === idx));
+  if (idx >= 0 && atomMeshes[idx]) {
+    markSelected(atomMeshes[idx]);
+    const row = $('editor-atom-list').querySelector('.editor-atom-row[data-idx="' + idx + '"]');
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } else {
+    clearGroup(selectGroup);
+  }
+}
+
+function editorAddAtomAt(frac, el) {
+  const f = frac.map(clampFrac);
+  editorAtoms.push({ el: el || $('editor-add-el').value || 'M', frac: f });
+  editorSelectedIdx = editorAtoms.length - 1;
+  renderEditorList();
+  editorApplyPreview();
+  editorSelectAtom(editorSelectedIdx);
+  haptic(6);
+}
+
+function editorPointFromEvent(e) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  editorHitBox.updateMatrixWorld();
+  const hit = raycaster.intersectObject(editorHitBox, false)[0];
+  let p = hit ? hit.point : null;
+  if (!p) {
+    const normal = camera.getWorldDirection(new THREE.Vector3()).negate();
+    p = raycaster.ray.intersectPlane(new THREE.Plane(normal, 0), new THREE.Vector3()) || new THREE.Vector3();
+  }
+  return [p.x / L + 0.5, p.y / L + 0.5, p.z / L + 0.5];
+}
+
+function updateEditorPickUi() {
+  const btn = $('editor-pick-mode');
+  btn.classList.toggle('editor-pick-on', editorPickMode);
+  btn.setAttribute('aria-pressed', editorPickMode ? 'true' : 'false');
+  $('editor-pick-hint').textContent = editorPickMode
+    ? '已开启：点击 3D 晶胞表面即可在该位置嵌入原子；点击已有原子则选中编辑。再次点按钮关闭。'
+    : '开启「点画布添加」后，点击 3D 晶胞表面即可在该位置嵌入原子；点击已有原子则选中它。';
+}
+
+function openEditor(fromAI) {
+  editorSnapshot = currentStruct;
+  editorAtoms = (currentAtoms || []).map(a => ({ el: a.el, frac: a.frac.map(v => clampFrac(((v % 1) + 1) % 1)) }));
+  editorSelectedIdx = -1;
+  editorPickMode = false;
+  updateEditorPickUi();
+  $('editor-template').value = 'current';
+  $('editor-auto-open').checked = editorAutoOpen;
+  if (fromAI) {
+    $('editor-name').value = (currentStruct && currentStruct.name ? currentStruct.name : 'AI 识别晶胞') + '（修改）';
+    $('editor-status').textContent = 'AI 已初始建模，可修改元素、坐标或嵌入新原子';
+  } else {
+    $('editor-name').value = (currentStruct && currentStruct.id === 'custom-editor') ? currentStruct.name : '我的晶胞';
+    $('editor-status').textContent = '可载入简单框架，或直接修改当前模型';
+  }
+  editorOpen = true;
+  $('editor-panel').classList.remove('hidden');
+  if (mobileQuery.matches) setPanelOpen(false);
+  renderEditorList();
+  renderSavedModels();
+}
+
+function closeEditor(restore) {
+  editorOpen = false;
+  editorPickMode = false;
+  updateEditorPickUi();
+  $('editor-panel').classList.add('hidden');
+  clearGroup(selectGroup);
+  clearAtomInfo();
+  if (restore && editorSnapshot) {
+    loadStructure(editorSnapshot);
+    highlightLibraryCard(editorSnapshot.id);
+  }
+  editorSnapshot = null;
+}
+
+function applyEditorTemplate() {
+  const sel = $('editor-template');
+  const kind = sel.value;
+  editorAtoms = templateAtoms(kind);
+  editorSelectedIdx = -1;
+  const names = { empty: '空白晶胞', sc: '简单立方（自定义）', bcc: '体心立方（自定义）', fcc: '面心立方（自定义）', current: '我的晶胞' };
+  if (kind !== 'current') $('editor-name').value = names[kind] || '我的晶胞';
+  renderEditorList();
+  editorApplyPreview();
+  toast('已载入框架：' + (sel.selectedOptions[0] ? sel.selectedOptions[0].text : '框架'));
+}
+
+function saveEditorModel() {
+  const name = $('editor-name').value.trim() || '我的晶胞';
+  const arr = getSavedModels();
+  const item = { name, atoms: editorAtoms.map(a => ({ el: a.el, frac: a.frac.slice() })), savedAt: Date.now() };
+  const idx = arr.findIndex(m => m.name === name);
+  if (idx >= 0) arr[idx] = item; else arr.unshift(item);
+  setSavedModels(arr.slice(0, 30));
+  renderSavedModels();
+  const sel = $('editor-saved-list');
+  for (let i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].text.indexOf(name + '（') === 0) { sel.value = String(i); break; }
+  }
+  toast('已保存到本设备：' + name);
+}
+
+function loadEditorModel() {
+  const sel = $('editor-saved-list');
+  const m = getSavedModels()[Number(sel.value)];
+  if (!m || !Array.isArray(m.atoms)) { toast('请先保存或选择一个模型'); return; }
+  editorAtoms = m.atoms.map(a => ({ el: a.el, frac: a.frac.map(clampFrac) }));
+  editorSelectedIdx = -1;
+  $('editor-name').value = m.name;
+  renderEditorList();
+  editorApplyPreview();
+  toast('已载入：' + m.name);
+}
+
+function deleteEditorModel() {
+  const sel = $('editor-saved-list');
+  const idx = Number(sel.value);
+  const arr = getSavedModels();
+  if (!arr[idx]) { toast('没有可删除的模型'); return; }
+  const name = arr[idx].name;
+  arr.splice(idx, 1);
+  setSavedModels(arr);
+  renderSavedModels();
+  toast('已删除：' + name);
+}
+
+function bindEditorEvents() {
+  $('btn-editor').addEventListener('click', () => { haptic(6); openEditor(false); });
+  $('editor-close').addEventListener('click', () => closeEditor(false));
+  $('editor-cancel').addEventListener('click', () => closeEditor(true));
+  $('editor-apply').addEventListener('click', () => {
+    closeEditor(false);
+    highlightLibraryCard('');
+    toast('已完成自定义建模：' + (currentStruct ? currentStruct.name : '我的晶胞'));
+  });
+  $('editor-template').addEventListener('change', () => { $('editor-status').textContent = '点「载入」切换到该框架'; });
+  $('editor-apply-template').addEventListener('click', applyEditorTemplate);
+  $('editor-auto-open').addEventListener('change', e => { editorAutoOpen = e.target.checked; saveSettings(); });
+  $('editor-add-site').addEventListener('change', e => {
+    const p = SITE_PRESETS[e.target.value];
+    if (p) { $('editor-add-x').value = p[0]; $('editor-add-y').value = p[1]; $('editor-add-z').value = p[2]; }
+  });
+  $('editor-add-atom').addEventListener('click', () => {
+    editorAddAtomAt([$('editor-add-x').value, $('editor-add-y').value, $('editor-add-z').value], $('editor-add-el').value);
+  });
+  $('editor-pick-mode').addEventListener('click', () => { editorPickMode = !editorPickMode; updateEditorPickUi(); });
+  $('editor-save').addEventListener('click', saveEditorModel);
+  $('editor-load').addEventListener('click', loadEditorModel);
+  $('editor-delete').addEventListener('click', deleteEditorModel);
+
+  const listEl = $('editor-atom-list');
+  listEl.addEventListener('change', e => {
+    const row = e.target.closest('.editor-atom-row');
+    if (!row) return;
+    const idx = Number(row.dataset.idx);
+    if (!editorAtoms[idx]) return;
+    if (e.target.classList.contains('editor-atom-el')) editorAtoms[idx].el = e.target.value;
+    else if (e.target.classList.contains('editor-atom-x')) editorAtoms[idx].frac[0] = clampFrac(e.target.value);
+    else if (e.target.classList.contains('editor-atom-y')) editorAtoms[idx].frac[1] = clampFrac(e.target.value);
+    else if (e.target.classList.contains('editor-atom-z')) editorAtoms[idx].frac[2] = clampFrac(e.target.value);
+    else return;
+    editorApplyPreview();
+    editorSelectAtom(idx);
+  });
+  listEl.addEventListener('click', e => {
+    const row = e.target.closest('.editor-atom-row');
+    if (!row) return;
+    const idx = Number(row.dataset.idx);
+    if (e.target.classList.contains('editor-atom-del')) {
+      editorAtoms.splice(idx, 1);
+      editorSelectedIdx = -1;
+      renderEditorList();
+      editorApplyPreview();
+      return;
+    }
+    editorSelectAtom(idx);
+  });
+}
+
 /* ---------- 设置持久化 ---------- */
 function saveSettings() {
   try {
     localStorage.setItem('cellSettings', JSON.stringify({
       provider: aiProviderEl.value, key: aiKeyEl.value, model: aiModelEl.value, base: aiBaseEl.value,
+      editorAutoOpen,
     }));
   } catch (e) {}
 }
@@ -1968,7 +2290,9 @@ function loadSettings() {
     if (s.key) aiKeyEl.value = s.key;
     if (s.model) aiModelEl.value = s.model;
     if (s.base) aiBaseEl.value = s.base;
+    if (typeof s.editorAutoOpen === 'boolean') editorAutoOpen = s.editorAutoOpen;
   } catch (e) {}
+  $('editor-auto-open').checked = editorAutoOpen;
   updateAiFields();
 }
 function updateAiFields() {
@@ -2040,12 +2364,14 @@ function bindUI() {
   aiProviderEl.addEventListener('change', () => { updateAiFields(); saveSettings(); });
   [aiKeyEl, aiModelEl, aiBaseEl].forEach(el => el.addEventListener('change', saveSettings));
   $('btn-ai-test').addEventListener('click', testAiConnection);
+  bindEditorEvents();
 
   bindSheetDrag();
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (coordState) cancelCoordEditing();
+      if (editorOpen) closeEditor(false);
+      else if (coordState) cancelCoordEditing();
       else if (!cameraModal.classList.contains('hidden')) closeCamera();
       else if (mobileQuery.matches && panelEl.classList.contains('open')) setPanelOpen(false);
     } else if (e.key === 'Enter' && coordState && coordState.step === 4) {
@@ -2065,6 +2391,7 @@ function init() {
   axisLength = parseFloat(axisLenEl.value);
 
   buildLibrary();
+  initEditorUi();
   loadSettings();
   initScene();
   bindPointer();
