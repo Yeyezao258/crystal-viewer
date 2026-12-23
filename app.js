@@ -546,7 +546,7 @@ function formatFrac(v) {
 /* ---------- 场景 ---------- */
 function initScene() {
   const stage = $('stage');
-  renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
+  renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(stage.clientWidth, stage.clientHeight);
 
@@ -2232,6 +2232,7 @@ function bindEditorEvents() {
     toast('已完成自定义建模：' + (currentStruct ? currentStruct.name : '我的晶胞'));
   });
   $('editor-template').addEventListener('change', () => { $('editor-status').textContent = '点「载入」切换到该框架'; });
+  $('editor-name').addEventListener('change', () => { if (editorOpen) editorApplyPreview(); });
   $('editor-apply-template').addEventListener('click', applyEditorTemplate);
   $('editor-auto-open').addEventListener('change', e => { editorAutoOpen = e.target.checked; saveSettings(); });
   $('editor-add-site').addEventListener('change', e => {
@@ -2273,6 +2274,251 @@ function bindEditorEvents() {
     }
     editorSelectAtom(idx);
   });
+}
+
+/* ---------- 账号与个人晶胞仓库（本机多账号） ---------- */
+const ACCOUNTS_KEY = 'cellAccounts';
+const SESSION_KEY = 'cellSession';
+const VAULT_LIMIT = 60;
+let accountMode = 'login';
+
+function getAccounts() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function setAccounts(arr) {
+  try { localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(arr)); return true; }
+  catch (e) { toast('本地存储空间不足，注册失败'); return false; }
+}
+function currentAccount() {
+  const id = localStorage.getItem(SESSION_KEY);
+  return id ? (getAccounts().find(a => a.id === id) || null) : null;
+}
+function vaultKey(uid) { return 'cellVault_' + uid; }
+function getVaultItems(uid) {
+  try {
+    const arr = JSON.parse(localStorage.getItem(vaultKey(uid)) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function setVaultItems(uid, arr) {
+  try { localStorage.setItem(vaultKey(uid), JSON.stringify(arr)); return true; }
+  catch (e) { toast('本地存储空间不足，无法保存晶胞与预览图'); return false; }
+}
+function randomId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
+function hashPass(pass, salt) {
+  const s = salt + '::' + pass;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  for (let k = 0; k < 8; k++) {
+    h ^= h >>> 13;
+    h = Math.imul(h, 1274126177);
+  }
+  return (h >>> 0).toString(36);
+}
+function capturePreview() {
+  try {
+    renderer.render(scene, camera);
+    const src = $('scene');
+    const w = 240, h = 180;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#eef2f7';
+    ctx.fillRect(0, 0, w, h);
+    const sw = src.width || 1, sh = src.height || 1;
+    const r = Math.max(w / sw, h / sh);
+    const dw = sw * r, dh = sh * r;
+    ctx.drawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    return c.toDataURL('image/jpeg', 0.72);
+  } catch (e) { return ''; }
+}
+function makeCustomStruct(name, spec) {
+  const counts = {};
+  spec.forEach(a => { counts[a.el] = (counts[a.el] || 0) + 1; });
+  const formula = Object.keys(counts).map(el => el + (counts[el] > 1 ? counts[el] : '')).join('');
+  const atoms = spec.map(a => ({ el: a.el, frac: a.frac.slice() }));
+  return {
+    id: 'vault-model',
+    name,
+    formula: formula || '—',
+    category: '个人仓库',
+    desc: atoms.length + ' 个原子 · 来自个人仓库',
+    frame: 'cubic',
+    scale: 4 / 400,
+    atomsSpec: atoms,
+    build() { return atoms.map(a => ({ el: a.el, frac: a.frac.slice(), pos: cubic(a.frac) })); },
+  };
+}
+function setAccountMode(mode) {
+  accountMode = mode;
+  $('account-tab-login').classList.toggle('active', mode === 'login');
+  $('account-tab-register').classList.toggle('active', mode === 'register');
+  $('account-pass2-field').classList.toggle('hidden', mode !== 'register');
+  $('account-submit').textContent = mode === 'login' ? '登录' : '注册并登录';
+  $('account-error').classList.add('hidden');
+}
+function renderAccountState() {
+  const acc = currentAccount();
+  $('account-signed-out').classList.toggle('hidden', !!acc);
+  $('account-signed-in').classList.toggle('hidden', !acc);
+  if (acc) $('account-name').textContent = acc.username;
+  else setAccountMode(accountMode);
+  $('btn-account').textContent = acc ? '👤 ' + acc.username : '👤 登录/注册';
+}
+function openAccountModal() {
+  renderAccountState();
+  $('account-modal').classList.remove('hidden');
+}
+function closeAccountModal() { $('account-modal').classList.add('hidden'); }
+function submitAccount(e) {
+  e.preventDefault();
+  const username = $('account-user').value.trim();
+  const pass = $('account-pass').value;
+  const err = msg => { $('account-error').textContent = msg; $('account-error').classList.remove('hidden'); };
+  $('account-error').classList.add('hidden');
+  if (username.length < 2 || username.length > 20) return err('用户名需为 2~20 个字符');
+  if (pass.length < 4) return err('密码至少 4 位');
+  const accounts = getAccounts();
+  if (accountMode === 'register') {
+    if ($('account-pass2').value !== pass) return err('两次密码不一致');
+    if (accounts.some(a => a.username.toLowerCase() === username.toLowerCase())) {
+      return err('该用户名已存在，请切换到「登录」');
+    }
+    const salt = randomId();
+    const acc = { id: randomId(), username, salt, passHash: hashPass(pass, salt), createdAt: Date.now() };
+    accounts.push(acc);
+    if (!setAccounts(accounts)) return;
+    localStorage.setItem(SESSION_KEY, acc.id);
+    toast('注册成功：' + acc.username);
+  } else {
+    const acc = accounts.find(a => a.username.toLowerCase() === username.toLowerCase());
+    if (!acc || acc.passHash !== hashPass(pass, acc.salt)) return err('用户名或密码不正确');
+    localStorage.setItem(SESSION_KEY, acc.id);
+    toast('已登录：' + acc.username);
+  }
+  $('account-pass').value = '';
+  $('account-pass2').value = '';
+  renderAccountState();
+  renderVault();
+}
+function logoutAccount() {
+  localStorage.removeItem(SESSION_KEY);
+  renderAccountState();
+  closeVault();
+  toast('已退出登录');
+}
+function openVault() {
+  const acc = currentAccount();
+  if (!acc) { openAccountModal(); toast('请先登录或注册账号'); return; }
+  renderVault();
+  $('vault-modal').classList.remove('hidden');
+}
+function closeVault() { $('vault-modal').classList.add('hidden'); }
+function renderVault() {
+  const acc = currentAccount();
+  if (!acc) return;
+  const arr = getVaultItems(acc.id);
+  $('vault-title').textContent = '📦 ' + acc.username + ' 的晶胞仓库';
+  $('vault-count').textContent = '共 ' + arr.length + ' 个晶胞' + (arr.length >= VAULT_LIMIT ? '（已达上限）' : '');
+  $('vault-empty').classList.toggle('hidden', arr.length > 0);
+  $('vault-grid').innerHTML = arr.map(m => {
+    const atoms = Array.isArray(m.atoms) ? m.atoms : [];
+    const thumb = m.preview
+      ? '<img class="vault-thumb" src="' + m.preview + '" alt="' + escapeHtml(m.name) + ' 预览图">'
+      : '<div class="vault-thumb"></div>';
+    const date = m.savedAt ? new Date(m.savedAt).toLocaleDateString('zh-CN') : '';
+    return '<div class="vault-card" data-id="' + m.id + '">' + thumb +
+      '<div class="vault-card-body">' +
+      '<div class="vault-card-name" title="' + escapeHtml(m.name) + '">' + escapeHtml(m.name) + '</div>' +
+      '<div class="vault-card-meta">' + atoms.length + ' 个原子' + (date ? ' · ' + date : '') + '</div>' +
+      '</div>' +
+      '<div class="vault-card-actions">' +
+      '<button class="btn primary vault-export-btn" type="button">导出</button>' +
+      '<button class="btn danger vault-del-btn" type="button" aria-label="删除 ' + escapeHtml(m.name) + '">✕</button>' +
+      '</div></div>';
+  }).join('');
+}
+function saveToVault(name, spec) {
+  const acc = currentAccount();
+  if (!acc) { openAccountModal(); toast('请先登录，再存入个人仓库'); return false; }
+  if (!spec || !spec.length) { toast('当前晶胞没有原子，无法保存'); return false; }
+  const cleanName = (name || '').trim() || '我的晶胞';
+  const arr = getVaultItems(acc.id);
+  const item = {
+    id: randomId(),
+    name: cleanName,
+    atoms: spec.map(a => ({ el: a.el, frac: a.frac.map(clampFrac) })),
+    preview: capturePreview(),
+    savedAt: Date.now(),
+  };
+  const idx = arr.findIndex(m => m.name === cleanName);
+  if (idx >= 0) { item.id = arr[idx].id; arr[idx] = item; }
+  else arr.unshift(item);
+  if (arr.length > VAULT_LIMIT) arr.length = VAULT_LIMIT;
+  if (!setVaultItems(acc.id, arr)) return false;
+  if (!$('vault-modal').classList.contains('hidden')) renderVault();
+  toast('已存入 ' + acc.username + ' 的仓库：' + cleanName);
+  return true;
+}
+function saveEditorToVault() {
+  saveToVault($('editor-name').value.trim() || '我的晶胞', editorAtoms);
+}
+function saveCurrentToVault() {
+  const spec = (currentStruct && Array.isArray(currentStruct.atomsSpec))
+    ? currentStruct.atomsSpec.map(a => ({ el: a.el, frac: a.frac.slice() }))
+    : (currentAtoms || []).map(a => ({ el: a.el, frac: a.frac.map(clampFrac) }));
+  saveToVault(currentStruct && currentStruct.name ? currentStruct.name : '我的晶胞', spec);
+}
+function exportVaultModel(id) {
+  const acc = currentAccount();
+  if (!acc) return;
+  const m = getVaultItems(acc.id).find(x => x.id === id);
+  if (!m || !Array.isArray(m.atoms)) { toast('晶胞数据不存在'); return; }
+  const spec = m.atoms.map(a => ({ el: a.el, frac: a.frac.map(clampFrac) }));
+  closeVault();
+  closeAccountModal();
+  if (editorOpen) closeEditor(false);
+  loadStructure(makeCustomStruct(m.name, spec));
+  highlightLibraryCard('');
+  toast('已导出并载入：' + m.name);
+}
+function deleteVaultModel(id) {
+  const acc = currentAccount();
+  if (!acc) return;
+  const arr = getVaultItems(acc.id);
+  const i = arr.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const name = arr[i].name;
+  arr.splice(i, 1);
+  setVaultItems(acc.id, arr);
+  renderVault();
+  toast('已删除：' + name);
+}
+function bindAccountEvents() {
+  $('btn-account').addEventListener('click', openAccountModal);
+  $('account-close').addEventListener('click', closeAccountModal);
+  $('account-tab-login').addEventListener('click', () => setAccountMode('login'));
+  $('account-tab-register').addEventListener('click', () => setAccountMode('register'));
+  $('account-form').addEventListener('submit', submitAccount);
+  $('account-open-vault').addEventListener('click', () => { closeAccountModal(); openVault(); });
+  $('account-logout').addEventListener('click', logoutAccount);
+  $('vault-close').addEventListener('click', closeVault);
+  $('vault-add-current').addEventListener('click', saveCurrentToVault);
+  $('vault-grid').addEventListener('click', e => {
+    const card = e.target.closest('.vault-card');
+    if (!card) return;
+    if (e.target.classList.contains('vault-export-btn')) exportVaultModel(card.dataset.id);
+    else if (e.target.classList.contains('vault-del-btn')) deleteVaultModel(card.dataset.id);
+  });
+  $('editor-save-vault').addEventListener('click', saveEditorToVault);
 }
 
 /* ---------- 设置持久化 ---------- */
@@ -2366,12 +2612,15 @@ function bindUI() {
   [aiKeyEl, aiModelEl, aiBaseEl].forEach(el => el.addEventListener('change', saveSettings));
   $('btn-ai-test').addEventListener('click', testAiConnection);
   bindEditorEvents();
+  bindAccountEvents();
 
   bindSheetDrag();
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (editorOpen) closeEditor(false);
+      if (!$('vault-modal').classList.contains('hidden')) closeVault();
+      else if (!$('account-modal').classList.contains('hidden')) closeAccountModal();
+      else if (editorOpen) closeEditor(false);
       else if (coordState) cancelCoordEditing();
       else if (!cameraModal.classList.contains('hidden')) closeCamera();
       else if (mobileQuery.matches && panelEl.classList.contains('open')) setPanelOpen(false);
@@ -2393,6 +2642,7 @@ function init() {
 
   buildLibrary();
   initEditorUi();
+  renderAccountState();
   loadSettings();
   initScene();
   bindPointer();
