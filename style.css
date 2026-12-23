@@ -614,6 +614,106 @@ select:focus-visible {
 }
 .modal-foot { display: flex; gap: 8px; padding: 12px 16px; }
 
+/* ---------- 顶栏账号按钮 ---------- */
+.top-account-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 130ms ease-out, background 160ms ease;
+}
+.top-account-btn:active { transform: scale(0.96); background: #dfe9ff; }
+
+/* ---------- 账号弹窗与个人仓库 ---------- */
+.account-box { max-width: 420px; }
+.account-box form { padding: 0 16px 8px; }
+.account-seg { margin: 12px 16px 10px; }
+.account-error {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff5f5;
+  border: 1px solid #fecaca;
+  color: var(--danger);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.account-who { padding: 14px 16px 12px; font-size: 0.9375rem; }
+.account-box .hint { padding: 0 16px 14px; margin: 0; }
+#account-signed-in .btn-row { padding: 0 16px 6px; }
+
+.vault-box { max-width: 760px; max-height: calc(100dvh - 32px); }
+.vault-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px 10px;
+  flex-wrap: wrap;
+}
+.vault-count { font-size: 0.8125rem; color: var(--muted); }
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.vault-card {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+.vault-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  display: block;
+  background: #eef2f7;
+  border-bottom: 1px solid var(--border);
+}
+.vault-card-body { padding: 8px 10px 4px; }
+.vault-card-name {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vault-card-meta {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.vault-card-actions {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  margin-top: auto;
+}
+.vault-card-actions .btn { flex: 1; min-height: 34px; padding: 0 8px; font-size: 0.8125rem; }
+.vault-card-actions .vault-del-btn { flex: 0 0 36px; padding: 0; }
+.vault-empty { padding: 0 16px 16px; margin: 0; }
+
 @keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modal-materialize {
   from { opacity: 0; transform: translateY(8px) scale(0.97); }
@@ -768,6 +868,9 @@ select:focus-visible {
 @media (max-width: 840px) {
   .icon-btn { display: inline-flex; }
   .top-editor-btn { min-height: 34px; padding: 0 9px; font-size: 0.75rem; }
+  .top-account-btn { min-height: 34px; padding: 0 8px; font-size: 0.75rem; max-width: 96px; }
+  .vault-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .vault-box { max-height: calc(100dvh - 24px); }
 
   #panel {
     position: fixed;
@@ -893,6 +996,24 @@ body.pixel-theme .top-editor-btn {
   font-family: "Courier New", "Microsoft YaHei", monospace;
   letter-spacing: 0.04em;
 }
+body.pixel-theme .top-account-btn {
+  background: #2a2a38;
+  color: #f1f1f6;
+  border: 2px solid #ff4d6d;
+  border-radius: 0;
+  box-shadow: 3px 3px 0 #15151f;
+}
+body.pixel-theme .vault-card {
+  background: #1e1e2b;
+  border: 2px solid #34344a;
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+}
+body.pixel-theme .vault-thumb { background: #15151f; border-bottom: 2px solid #34344a; }
+body.pixel-theme .vault-card-name,
+body.pixel-theme .vault-count,
+body.pixel-theme .vault-card-meta { color: #f1f1f6; }
+body.pixel-theme .account-error { background: #3a1f2b; border-color: #ff4d6d; color: #ff8fa3; }
 body.pixel-theme #hud-top {
   background: #15151f;
   border: 2px solid #ff4d6d;
