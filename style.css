@@ -1345,10 +1345,33 @@ body.pixel-theme .top-prop-btn {
   overflow: hidden;
   background: #f8fafc;
   border: 1px solid var(--border-strong);
-  height: 330px;
+  height: 360px;
   flex-shrink: 0;
+  transition: background 0.35s ease, border-color 0.35s ease;
 }
-#lab-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.lab-stage.mode-3d {
+  background: radial-gradient(circle at 50% 32%, #1e293b 0%, #0f172a 68%);
+  border-color: #334155;
+}
+/* 3D 模式：画布自带左上标题，隐藏 HTML 徽标避免压字 */
+.lab-stage.mode-3d .lab-badge { display: none; }
+#lab-canvas-3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+#lab-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  pointer-events: none;
+}
 .lab-badge {
   position: absolute;
   left: 10px;
@@ -1439,6 +1462,7 @@ body.pixel-theme .prop-feature-go { background: #22d3ee; color: #15151f; }
 body.pixel-theme .lib-filter button { background: #1e1e2b; color: #cbd5e1; border-color: #34344a; }
 body.pixel-theme .lib-filter button.active { background: #ff4d6d; color: #15151f; border-color: #ff4d6d; }
 body.pixel-theme .lab-stage { background: #15151f; border-color: #34344a; }
+body.pixel-theme .lab-stage.mode-3d { background: radial-gradient(circle at 50% 32%, #232338 0%, #15151f 70%); border-color: #34344a; }
 body.pixel-theme .lab-badge { background: #232338; color: #22d3ee; border-color: #22d3ee; }
 body.pixel-theme .lab-demo-chip.active { background: #22d3ee; color: #15151f; }
 body.pixel-theme .lab-explain b { color: #22d3ee; }
@@ -1448,7 +1472,7 @@ body.pixel-theme .prop-tag { background: #232338; color: #22d3ee; }
 @media (max-width: 840px) {
   .prop-box { max-width: 100%; max-height: calc(100dvh - 16px); }
   .lab-box { max-width: 100%; max-height: calc(100dvh - 16px); }
-  .lab-stage { height: 250px; }
+  .lab-stage { height: 280px; }
   .lab-bottom { grid-template-columns: 1fr; padding: 10px 12px 14px; }
   .prop-hero { flex-direction: column; align-items: stretch; }
   .prop-grid { grid-template-columns: 1fr; }
@@ -1461,7 +1485,7 @@ body.pixel-theme .prop-tag { background: #232338; color: #22d3ee; }
   .top-editor-btn { min-height: 32px; padding: 0 7px; font-size: 0.6875rem; }
   .top-account-btn { min-height: 32px; padding: 0 6px; font-size: 0.6875rem; max-width: 74px; }
   .lab-subtitle { padding: 0 12px 6px; }
-  .lab-stage { margin: 0 12px; height: 220px; }
+  .lab-stage { margin: 0 12px; height: 240px; }
   .lab-controls { padding: 8px 12px; gap: 7px; }
   .prop-scroll { padding: 0 12px 14px; }
 }
