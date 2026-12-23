@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#2563eb">
   <title>晶胞 3D 建模 · 高中化学教学工具</title>
-  <link rel="stylesheet" href="style.css?v=20261222e">
+  <link rel="stylesheet" href="style.css?v=20261222f">
 </head>
 <body>
   <div id="app">
@@ -17,6 +17,7 @@
       </div>
       <div class="spacer"></div>
       <button id="btn-top-editor" class="top-editor-btn" aria-label="打开自定义建模">🛠 建模</button>
+      <button id="btn-account" class="top-account-btn" aria-label="账号与个人仓库">👤 登录/注册</button>
     </header>
 
     <div id="main">
@@ -237,11 +238,62 @@
           <button id="editor-save" class="btn">💾 保存当前模型</button>
           <button id="editor-delete" class="btn danger">删除选中</button>
         </div>
+        <div class="btn-row">
+          <button id="editor-save-vault" class="btn primary">📦 存入个人仓库</button>
+        </div>
       </section>
     </div>
     <div class="editor-foot">
       <button id="editor-cancel" class="btn">还原并关闭</button>
       <button id="editor-apply" class="btn primary">✅ 完成建模</button>
+    </div>
+  </div>
+
+  <!-- 账号弹窗（本机多账号） -->
+  <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="账号登录与注册">
+    <div class="modal-box account-box">
+      <div class="modal-head">
+        <span>👤 账号</span>
+        <button id="account-close" class="icon-btn" aria-label="关闭账号窗口">✕</button>
+      </div>
+      <div id="account-signed-out">
+        <div class="seg account-seg">
+          <button id="account-tab-login" class="active" type="button">登录</button>
+          <button id="account-tab-register" type="button">注册</button>
+        </div>
+        <form id="account-form" autocomplete="off">
+          <label class="field"><span>用户名</span><input id="account-user" type="text" maxlength="20" placeholder="2~20 个字符" autocomplete="off"></label>
+          <label class="field"><span>密码</span><input id="account-pass" type="password" placeholder="至少 4 位" autocomplete="new-password"></label>
+          <label class="field hidden" id="account-pass2-field"><span>确认密码</span><input id="account-pass2" type="password" placeholder="再次输入密码" autocomplete="new-password"></label>
+          <div id="account-error" class="account-error hidden"></div>
+          <button id="account-submit" class="btn primary" type="submit">登录</button>
+        </form>
+        <p class="hint">账号和仓库保存在当前浏览器，不上传服务器；换设备或换浏览器不会同步，暂不支持找回密码。</p>
+      </div>
+      <div id="account-signed-in" class="hidden">
+        <div class="account-who">已登录：<b id="account-name"></b></div>
+        <div class="btn-row">
+          <button id="account-open-vault" class="btn primary">📦 打开我的仓库</button>
+          <button id="account-logout" class="btn">退出登录</button>
+        </div>
+        <p class="hint">每个账号的晶胞仓库互相独立，换账号前请先退出登录。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 个人晶胞仓库 -->
+  <div id="vault-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的晶胞仓库">
+    <div class="modal-box vault-box">
+      <div class="modal-head">
+        <span id="vault-title">📦 我的晶胞仓库</span>
+        <button id="vault-close" class="icon-btn" aria-label="关闭仓库">✕</button>
+      </div>
+      <div class="vault-toolbar">
+        <span id="vault-count" class="vault-count"></span>
+        <button id="vault-add-current" class="btn primary">＋ 存入当前模型</button>
+      </div>
+      <div id="vault-grid" class="vault-grid"></div>
+      <p id="vault-empty" class="hint vault-empty hidden">仓库还是空的：用「🛠 建模」搭好晶胞后点「📦 存入个人仓库」，或在这里点「＋ 存入当前模型」。</p>
     </div>
   </div>
 
@@ -270,6 +322,6 @@
 
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
-  <script src="app.js?v=20261222e"></script>
+  <script src="app.js?v=20261222f"></script>
 </body>
 </html>
